@@ -68,7 +68,8 @@ export default function pismFrame(pi: ExtensionAPI): void {
     ui.setTitle(titleText(cfg));
     ownsTitle = true;
 
-    if (showHeader) {
+    // Pi Web treats open custom UI as awaiting input, even for this passive overlay.
+    if (showHeader && ctx.mode === "tui") {
       // Reserve the overlay's rows in pi's header slot so content starts below it.
       ui.setHeader(() => headerSpacer());
       pinHeader(ui, cfg);

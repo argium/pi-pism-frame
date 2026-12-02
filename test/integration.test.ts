@@ -76,12 +76,28 @@ test("Pi settings configure a header without a status bar", () => {
   const pi = fakePi({ style: "header", name: "work", host: "dev", icon: "*", color: "#123456" });
   pismFrame(pi as never);
   const ui = fakeUI();
-  pi.handlers.session_start(null, { ui });
+  pi.handlers.session_start(null, { ui, mode: "tui" });
   assert.equal(ui.state.title, "pism: dev:work");
   assert.equal(ui.state.widgets["pism-bar"], undefined);
   const label = ui.state.overlay!.render(40)[1];
   assert.match(label, /\* work/);
   assert.match(label, /48;2;18;52;86m/);
+});
+
+test("RPC mode keeps the title without opening the persistent overlay", () => {
+  const pi = fakePi({ style: "header", name: "work", host: "local" });
+  pismFrame(pi as never);
+  const ui = fakeUI();
+  const ctx = { ui, mode: "rpc" };
+  pi.handlers.session_start(null, ctx);
+  assert.equal(ui.state.title, "pism: work");
+  assert.equal(ui.state.header, undefined);
+  assert.equal(ui.state.overlay, undefined);
+
+  pi.getSessionName = () => "Renamed";
+  pi.handlers.session_info_changed(null, ctx);
+  assert.equal(ui.state.title, "pism: Renamed");
+  assert.equal(ui.state.overlay, undefined);
 });
 
 test("full style wires title + header + status", () => {
@@ -91,7 +107,7 @@ test("full style wires title + header + status", () => {
       const pi = fakePi();
       pismFrame(pi as never);
       const ui = fakeUI();
-      pi.handlers["session_start"](null, { ui } as never);
+      pi.handlers["session_start"](null, { ui, mode: "tui" });
 
       assert.equal(ui.state.title, "pism: mac:calm-otter");
       assert.ok(ui.state.header, "header factory should be set");
@@ -116,7 +132,7 @@ test("bar style: status only, no header", () => {
     const pi = fakePi({ style: "bar" });
     pismFrame(pi as never);
     const ui = fakeUI();
-    pi.handlers["session_start"](null, { ui } as never);
+    pi.handlers["session_start"](null, { ui, mode: "tui" });
     assert.equal(ui.state.header, undefined, "no header in bar style");
     assert.equal(ui.state.overlay, undefined, "no pinned header in bar style");
     assert.ok(ui.state.widgets["pism-bar"], "bar widget set in bar style");
@@ -129,9 +145,9 @@ test("switching to title style closes the pinned header", async () => {
     const pi = fakePi();
     pismFrame(pi as never);
     const ui = fakeUI();
-    pi.handlers["session_start"](null, { ui } as never);
+    pi.handlers["session_start"](null, { ui, mode: "tui" });
     assert.ok(ui.state.overlay);
-    await pi.commands["pism-frame"]("title", { ui } as never);
+    await pi.commands["pism-frame"]("title", { ui, mode: "tui" });
     assert.equal(ui.state.overlay, undefined);
   });
 });
@@ -141,7 +157,7 @@ test("dormant without a name: clears everything", () => {
     const pi = fakePi();
     pismFrame(pi as never);
     const ui = fakeUI();
-    pi.handlers["session_start"](null, { ui } as never);
+    pi.handlers["session_start"](null, { ui, mode: "tui" });
     assert.equal(ui.state.header, undefined);
     assert.equal(ui.state.widgets["pism-bar"], undefined);
     assert.equal(ui.state.title, undefined);
@@ -155,7 +171,7 @@ test("reset clears a display override and follows subsequent Pi renames", async 
     pi.getSessionName = () => name;
     pismFrame(pi as never);
     const ui = fakeUI();
-    const ctx = { ui };
+    const ctx = { ui, mode: "tui" };
     pi.handlers.session_start(null, ctx);
     await pi.commands["pism-frame"]("alias", ctx);
     name = "Renamed while overridden";
@@ -177,7 +193,7 @@ test("/pism-frame command changes style live", async () => {
       pismFrame(pi as never);
       const ui = fakeUI();
       // Switch to title-only via the command.
-      await pi.commands["pism-frame"]("title", { ui } as never);
+      await pi.commands["pism-frame"]("title", { ui, mode: "tui" });
       assert.equal(ui.state.header, undefined, "title style drops the header");
       assert.equal(ui.state.overlay, undefined, "title style drops the pinned header");
       assert.equal(ui.state.widgets["pism-bar"], undefined, "title style drops the bar");
@@ -193,10 +209,10 @@ test("/pism-frame <name> activates from dormant", async () => {
     pismFrame(pi as never);
     const ui = fakeUI();
     // Dormant: session_start clears.
-    pi.handlers["session_start"](null, { ui } as never);
+    pi.handlers["session_start"](null, { ui, mode: "tui" });
     assert.equal(ui.state.title, undefined);
     // Set a name (and a color) live; should switch style on to full.
-    await pi.commands["pism-frame"]("calm-otter warning", { ui } as never);
+    await pi.commands["pism-frame"]("calm-otter warning", { ui, mode: "tui" });
     assert.equal(ui.state.title, "pism: calm-otter");
     assert.ok(ui.state.overlay, "name activation pins the header");
     assert.ok(ui.state.widgets["pism-bar"], "name activation shows bar");
