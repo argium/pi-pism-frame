@@ -5,33 +5,25 @@ import type {
 } from "@earendil-works/pi-coding-agent";
 import type { TUI } from "@earendil-works/pi-tui";
 import {
-  configFromEnv,
+  configFromSettings,
   isColorToken,
   isStyleWord,
   parseColor,
   parseStyle,
   type FrameConfig,
 } from "./config";
+import { paletteForName } from "./palette";
 import { barComponent, headerComponent, headerSpacer, titleText } from "./frame";
 
 const BAR_KEY = "pism-bar";
 const COMMAND = "pism-frame";
 
-/**
- * pi-pism-frame — frame a pi session with a colored, named header, a status
- * bar, and the terminal title. Configuration comes from the environment
- * (set by pism, or by hand):
- *
- *   PISM_SESSION_NAME   the session name to display (required to activate)
- *   PISM_HOST           optional host label shown after the name
- *   PISM_FRAME_STYLE    full | header | bar | title | off        (default full)
- *   PISM_FRAME_COLOR    a theme color name or #hex                (default accent)
- *   PISM_FRAME_ICON     glyph before the name                     (default ⬢)
- *
- * A live `/pism-frame [style] [color]` command lets you change it in-session.
- */
+/** Frame the current Pi session using the pismFrame block in Pi settings. */
 export default function pismFrame(pi: ExtensionAPI): void {
-  let cfg = configFromEnv();
+  let defaults = configFromSettings(undefined);
+  let overrides = { ...defaults, name: "" };
+  let firstName = "";
+  let ownsTitle = false;
   // Closes the pinned header overlay, if one is showing.
   let closeHeader: (() => void) | undefined;
 
@@ -42,7 +34,7 @@ export default function pismFrame(pi: ExtensionAPI): void {
 
   // The header is a non-capturing overlay anchored to the top of the terminal,
   // so it stays visible however far the transcript scrolls.
-  const pinHeader = (ui: ExtensionContext["ui"]): void => {
+  const pinHeader = (ui: ExtensionContext["ui"], cfg: FrameConfig): void => {
     hideHeader();
     void ui.custom<void>(
       (_tui: TUI, theme: Theme, _keybindings, done) => {
@@ -56,22 +48,30 @@ export default function pismFrame(pi: ExtensionAPI): void {
     );
   };
 
-  const apply = (ctx: ExtensionContext): void => {
+  const apply = (ctx: ExtensionContext): FrameConfig => {
+    const cfg = { ...overrides, name: overrides.name || pi.getSessionName() || defaults.name };
+    firstName ||= cfg.name;
+    if (cfg.color.kind === "auto" && firstName) {
+      cfg.color = { kind: "pastel", pastel: paletteForName(firstName) };
+    }
     const ui = ctx.ui;
     if (!cfg.name || cfg.style === "off") {
       clear(ui);
-      return;
+      if (ownsTitle) ui.setTitle(pi.getSessionName() || "pi");
+      ownsTitle = false;
+      return cfg;
     }
     const showHeader = cfg.style === "full" || cfg.style === "header";
     const showBar = cfg.style === "full" || cfg.style === "bar";
 
     // Terminal title is shown for every active style.
     ui.setTitle(titleText(cfg));
+    ownsTitle = true;
 
     if (showHeader) {
       // Reserve the overlay's rows in pi's header slot so content starts below it.
       ui.setHeader(() => headerSpacer());
-      pinHeader(ui);
+      pinHeader(ui, cfg);
     } else {
       ui.setHeader(undefined);
       hideHeader();
@@ -85,6 +85,7 @@ export default function pismFrame(pi: ExtensionAPI): void {
     } else {
       ui.setWidget(BAR_KEY, undefined);
     }
+    return cfg;
   };
 
   const clear = (ui: ExtensionContext["ui"]): void => {
@@ -94,19 +95,27 @@ export default function pismFrame(pi: ExtensionAPI): void {
   };
 
   // Apply on session start and whenever the session identity changes.
-  pi.on("session_start", (_event, ctx) => apply(ctx));
-  pi.on("session_info_changed", (_event, ctx) => apply(ctx));
+  pi.on("session_start", (_event, ctx) => {
+    const settings = pi.getSettings();
+    defaults = configFromSettings("pismFrame" in settings ? settings.pismFrame : undefined);
+    overrides = { ...defaults, name: "" };
+    firstName = "";
+    apply(ctx);
+  });
+  pi.on("session_info_changed", (_event, ctx) => { apply(ctx); });
 
   // Live control: `/pism-frame [style] [color]`
   pi.registerCommand(COMMAND, {
     description:
-      "Set the pism session frame: /pism-frame [name] [full|header|bar|title|off] [color|#hex]",
+      "Set the pism session frame: /pism-frame [name] [full|header|bar|title|off] [color|#hex]; use /pism-frame reset to follow the session name",
     handler: async (args, ctx) => {
       const arg = (args ?? "").trim();
-      if (arg) {
-        cfg = applyArgs(cfg, arg);
+      if (arg === "reset") {
+        overrides = { ...overrides, name: "" };
+      } else if (arg) {
+        overrides = applyArgs(overrides, arg);
       }
-      apply(ctx);
+      const cfg = apply(ctx);
       ctx.ui.notify(
         cfg.name
           ? `pism frame: ${cfg.name} · ${cfg.style}${cfg.style === "off" ? "" : ` (${describeColor(cfg)})`}`
@@ -131,7 +140,7 @@ function applyArgs(cfg: FrameConfig, arg: string): FrameConfig {
     else if (isColorToken(tok)) color = parseColor(tok);
     else name = tok;
   }
-  if (name && style === "off") style = "full";
+
   return { ...cfg, style, color, name };
 }
 

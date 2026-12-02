@@ -109,16 +109,26 @@ export function parseHex(raw: string): { r: number; g: number; b: number } | nul
   };
 }
 
-/**
- * Build the frame config from environment. pism sets these when it launches
- * pi; a user running pi directly can set them too. Returns a dormant config
- * (empty name / style "off") when nothing is configured.
- */
-export function configFromEnv(env: NodeJS.ProcessEnv = process.env): FrameConfig {
-  const name = (env.PISM_SESSION_NAME ?? "").trim();
-  const host = (env.PISM_HOST ?? "").trim();
-  const style = parseStyle(env.PISM_FRAME_STYLE);
-  const color = parseColor(env.PISM_FRAME_COLOR);
-  const icon = (env.PISM_FRAME_ICON ?? "⬢").trim() || "⬢";
-  return { name, host, style: name ? style : "off", color, icon };
+/** Read the pismFrame block of Pi's effective settings. Launch metadata supplies fallback labels only. */
+export function configFromSettings(settings: unknown, env: NodeJS.ProcessEnv = process.env): FrameConfig {
+  if (settings !== undefined && (!settings || typeof settings !== "object" || Array.isArray(settings))) {
+    throw new Error("pismFrame must be an object in Pi settings.json");
+  }
+  function field(key: string): string | undefined {
+    const value = (settings as Record<string, unknown> | undefined)?.[key];
+    if (value === undefined) return undefined;
+    if (typeof value !== "string") throw new Error(`pismFrame.${key} must be a string`);
+    return value.trim();
+  }
+  const style = field("style");
+  const color = field("color");
+  if (style !== undefined && !isStyleWord(style)) throw new Error(`Unknown pismFrame.style: ${style}`);
+  if (color !== undefined && color !== "auto" && !isColorToken(color)) throw new Error(`Unknown pismFrame.color: ${color}`);
+  return {
+    name: field("name") ?? env.PISM_SESSION_NAME?.trim() ?? "",
+    host: field("host") ?? env.PISM_HOST?.trim() ?? "",
+    style: parseStyle(style),
+    color: parseColor(color),
+    icon: field("icon") ?? "⬢",
+  };
 }

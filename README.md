@@ -39,24 +39,29 @@ pi -e ./dist/index.js
 > Stable releases ship to npm; pre-releases are git-only (`…@<tag>`). See
 > [CONTRIBUTING.md](CONTRIBUTING.md) for the release model.
 
-The extension stays **dormant unless `PISM_SESSION_NAME` is set**, so installing
-it never changes plain `pi` — it only lights up when a session name is provided
-(pism sets it automatically; see below).
+The frame appears when Pi has a session name, a fallback name is configured, or you supply a temporary name with `/pism-frame`.
 
 ---
 
 ## Configure
 
-All configuration is via environment variables (pism sets these when it launches
-pi; set them yourself for standalone use):
+Add a `pismFrame` object to Pi's user settings (`~/.pi/agent/settings.json`) or project settings (`.pi/settings.json`). The extension reads Pi's merged settings on session start or reload. A trusted project's settings override user settings for the same key. For a pinned header without the bottom status bar:
 
-| Env var | Meaning | Default |
+```json
+{
+  "pismFrame": { "style": "header" }
+}
+```
+
+| Key | Meaning | Default |
 |---|---|---|
-| `PISM_SESSION_NAME` | Name to display. **Required to activate.** | — (dormant) |
-| `PISM_HOST` | Host label shown after the name (`local` is hidden in the title) | — |
-| `PISM_FRAME_STYLE` | `full` · `header` · `bar` · `title` · `off` | `full` |
-| `PISM_FRAME_COLOR` | A pastel name, a theme color, or a hex (see [Colors](#colors)) | `auto` |
-| `PISM_FRAME_ICON` | Glyph shown before the name | `⬢` |
+| `style` | Which frame elements to show (below) | `full` |
+| `color` | Pastel name, theme colour, hex, or `auto` | `auto` |
+| `icon` | Glyph before the name | `⬢` |
+| `name` | Fallback when Pi hasn't named the session | Launcher's `PISM_SESSION_NAME`, if supplied |
+| `host` | Optional host label | Launcher's `PISM_HOST`, if supplied |
+
+Move any former `PISM_FRAME_STYLE`, `PISM_FRAME_COLOR` and `PISM_FRAME_ICON` preferences into this block. In-session commands don't write settings. `/pism-frame reset` clears the temporary name and resumes following Pi's session name.
 
 **Styles** (you choose — there is deliberately no full-screen rectangle):
 
@@ -68,7 +73,7 @@ pi; set them yourself for standalone use):
 
 ### Colors
 
-`PISM_FRAME_COLOR` (or the color token to `/pism-frame`) accepts, in priority
+`pismFrame.color` (or the color token to `/pism-frame`) accepts, in priority
 order:
 
 1. **A curated pastel name** — 32 modern pastels, each with a hand-tuned,
@@ -106,12 +111,12 @@ the 32 pastels, so different sessions get different (readable) colors for free.
 
 [pism](https://github.com/vandlol/pism) gives every session a memorable
 `adjective-noun` name (e.g. `calm-otter`). When it launches pi it can export
-`PISM_SESSION_NAME` / `PISM_HOST` / `PISM_FRAME_*`, and this extension turns that
+`PISM_SESSION_NAME` / `PISM_HOST`, and this extension turns that
 into an always-visible header/bar/title — so when you switch between sessions
 (even across hosts) you can see exactly where you landed, without running any
 command.
 
-Using it without pism is fine too — just set `PISM_SESSION_NAME` yourself.
+Without pism, name the session in Pi or configure `pismFrame.name`.
 
 ---
 

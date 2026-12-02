@@ -41,12 +41,14 @@ function fakeUI() {
   };
 }
 
-function fakePi() {
+function fakePi(pismFrame: Record<string, string> = {}) {
   const handlers: Record<string, (e: unknown, ctx: unknown) => unknown> = {};
   const commands: Record<string, (args: string, ctx: unknown) => unknown> = {};
   return {
     handlers,
     commands,
+    getSettings: () => ({ pismFrame }),
+    getSessionName: (): string | undefined => undefined,
     on: (event: string, h: (e: unknown, ctx: unknown) => unknown) => (handlers[event] = h),
     registerCommand: (name: string, opts: { handler: (a: string, c: unknown) => unknown }) =>
       (commands[name] = opts.handler),
@@ -70,9 +72,21 @@ function withEnv(env: Record<string, string>, fn: () => void) {
   }
 }
 
+test("Pi settings configure a header without a status bar", () => {
+  const pi = fakePi({ style: "header", name: "work", host: "dev", icon: "*", color: "#123456" });
+  pismFrame(pi as never);
+  const ui = fakeUI();
+  pi.handlers.session_start(null, { ui });
+  assert.equal(ui.state.title, "pism: dev:work");
+  assert.equal(ui.state.widgets["pism-bar"], undefined);
+  const label = ui.state.overlay!.render(40)[1];
+  assert.match(label, /\* work/);
+  assert.match(label, /48;2;18;52;86m/);
+});
+
 test("full style wires title + header + status", () => {
   withEnv(
-    { PISM_SESSION_NAME: "calm-otter", PISM_HOST: "mac", PISM_FRAME_STYLE: "full", PISM_FRAME_COLOR: "#c96442" },
+    { PISM_SESSION_NAME: "calm-otter", PISM_HOST: "mac" },
     () => {
       const pi = fakePi();
       pismFrame(pi as never);
@@ -98,8 +112,8 @@ test("full style wires title + header + status", () => {
 });
 
 test("bar style: status only, no header", () => {
-  withEnv({ PISM_SESSION_NAME: "zippy-rabbit", PISM_FRAME_STYLE: "bar" }, () => {
-    const pi = fakePi();
+  withEnv({ PISM_SESSION_NAME: "zippy-rabbit" }, () => {
+    const pi = fakePi({ style: "bar" });
     pismFrame(pi as never);
     const ui = fakeUI();
     pi.handlers["session_start"](null, { ui } as never);
@@ -123,7 +137,7 @@ test("switching to title style closes the pinned header", async () => {
 });
 
 test("dormant without a name: clears everything", () => {
-  withEnv({ PISM_FRAME_STYLE: "full" }, () => {
+  withEnv({ PISM_SESSION_NAME: "" }, () => {
     const pi = fakePi();
     pismFrame(pi as never);
     const ui = fakeUI();
@@ -134,9 +148,30 @@ test("dormant without a name: clears everything", () => {
   });
 });
 
+test("reset clears a display override and follows subsequent Pi renames", async () => {
+  await withEnvAsync({ PISM_SESSION_NAME: "launch", PISM_HOST: "local" }, async () => {
+    const pi = fakePi();
+    let name = "Original session";
+    pi.getSessionName = () => name;
+    pismFrame(pi as never);
+    const ui = fakeUI();
+    const ctx = { ui };
+    pi.handlers.session_start(null, ctx);
+    await pi.commands["pism-frame"]("alias", ctx);
+    name = "Renamed while overridden";
+    pi.handlers.session_info_changed(null, ctx);
+    assert.equal(ui.state.title, "pism: alias");
+    await pi.commands["pism-frame"]("reset", ctx);
+    assert.equal(ui.state.title, `pism: ${name}`);
+    name = "Next name";
+    pi.handlers.session_info_changed(null, ctx);
+    assert.equal(ui.state.title, `pism: ${name}`);
+  });
+});
+
 test("/pism-frame command changes style live", async () => {
   await withEnvAsync(
-    { PISM_SESSION_NAME: "calm-otter", PISM_FRAME_STYLE: "full" },
+    { PISM_SESSION_NAME: "calm-otter" },
     async () => {
       const pi = fakePi();
       pismFrame(pi as never);
@@ -153,7 +188,7 @@ test("/pism-frame command changes style live", async () => {
 });
 
 test("/pism-frame <name> activates from dormant", async () => {
-  await withEnvAsync({}, async () => {
+  await withEnvAsync({ PISM_SESSION_NAME: "" }, async () => {
     const pi = fakePi();
     pismFrame(pi as never);
     const ui = fakeUI();

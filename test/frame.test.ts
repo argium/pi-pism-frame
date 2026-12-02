@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { configFromEnv, parseColor, parseHex, parseStyle } from "../src/config";
+import { configFromSettings, parseColor, parseHex, parseStyle } from "../src/config";
 import { barLines, HEADER_ROWS, headerLines, plainWidth, rgbTo256, titleText } from "../src/frame";
 import { PALETTE, paletteForName, type RGB } from "../src/palette";
 
@@ -66,8 +66,8 @@ test("parseColor: pastel name > theme name > hex > auto", () => {
   assert.deepEqual(parseColor("totally-unknown"), { kind: "auto" });
 });
 
-test("configFromEnv default color is auto (per-name pastel)", () => {
-  const cfg = configFromEnv({ PISM_SESSION_NAME: "calm-otter" });
+test("configFromSettings default color is auto (per-name pastel)", () => {
+  const cfg = configFromSettings({ name: "calm-otter" });
   assert.deepEqual(cfg.color, { kind: "auto" });
 });
 
@@ -79,7 +79,7 @@ test("rgbTo256 maps primaries sensibly", () => {
 
 test("barLines: pastel fills full width with baked-in fg", () => {
   const t = fakeTheme("truecolor") as never;
-  const cfg = configFromEnv({ PISM_SESSION_NAME: "x", PISM_HOST: "mac", PISM_FRAME_COLOR: "rose" });
+  const cfg = configFromSettings({ name: "x", host: "mac", color: "rose" });
   const [line] = barLines(t, cfg, 40);
   const rose = PALETTE.find((p) => p.name === "rose")!;
   assert.match(line, new RegExp(`48;2;${rose.bg[0]};${rose.bg[1]};${rose.bg[2]}m`));
@@ -90,7 +90,7 @@ test("barLines: pastel fills full width with baked-in fg", () => {
 
 test("barLines: 256-color mode emits 5-bit codes", () => {
   const t = fakeTheme("256color") as never;
-  const cfg = configFromEnv({ PISM_SESSION_NAME: "x", PISM_FRAME_COLOR: "sky" });
+  const cfg = configFromSettings({ name: "x", color: "sky" });
   const [line] = barLines(t, cfg, 20);
   assert.match(line, /48;5;\d+m/);
   assert.match(line, /38;5;\d+m/);
@@ -98,7 +98,7 @@ test("barLines: 256-color mode emits 5-bit codes", () => {
 
 test("barLines: arbitrary hex uses luminance text", () => {
   const t = fakeTheme("truecolor") as never;
-  const cfg = configFromEnv({ PISM_SESSION_NAME: "x", PISM_FRAME_COLOR: "#f0f0f0" });
+  const cfg = configFromSettings({ name: "x", color: "#f0f0f0" });
   const [line] = barLines(t, cfg, 20);
   assert.match(line, /48;2;240;240;240m/);
   assert.match(line, /38;2;0;0;0m/); // light bg -> black text
@@ -106,7 +106,7 @@ test("barLines: arbitrary hex uses luminance text", () => {
 
 test("headerLines is a full-width band with padding rows and a margin row", () => {
   const t = fakeTheme("truecolor") as never;
-  const cfg = configFromEnv({ PISM_SESSION_NAME: "calm-otter", PISM_HOST: "mac", PISM_FRAME_COLOR: "#f0f0f0" });
+  const cfg = configFromSettings({ name: "calm-otter", host: "mac", color: "#f0f0f0" });
   const lines = headerLines(t, cfg, 40);
   assert.equal(lines.length, HEADER_ROWS);
   const visible = lines.map((l) => l.replace(/\[[0-9;]*m/g, ""));
@@ -120,8 +120,8 @@ test("headerLines is a full-width band with padding rows and a margin row", () =
 });
 
 test("titleText prefixes host only when remote", () => {
-  assert.equal(titleText(configFromEnv({ PISM_SESSION_NAME: "api", PISM_HOST: "mac" })), "pism: mac:api");
-  assert.equal(titleText(configFromEnv({ PISM_SESSION_NAME: "api", PISM_HOST: "local" })), "pism: api");
+  assert.equal(titleText(configFromSettings({ name: "api", host: "mac" })), "pism: mac:api");
+  assert.equal(titleText(configFromSettings({ name: "api", host: "local" })), "pism: api");
 });
 
 test("plainWidth counts code points", () => {
