@@ -12,7 +12,7 @@ import {
   parseStyle,
   type FrameConfig,
 } from "./config";
-import { barComponent, headerComponent, titleText } from "./frame";
+import { barComponent, headerComponent, headerSpacer, titleText } from "./frame";
 
 const BAR_KEY = "pism-bar";
 const COMMAND = "pism-frame";
@@ -32,6 +32,29 @@ const COMMAND = "pism-frame";
  */
 export default function pismFrame(pi: ExtensionAPI): void {
   let cfg = configFromEnv();
+  // Closes the pinned header overlay, if one is showing.
+  let closeHeader: (() => void) | undefined;
+
+  const hideHeader = (): void => {
+    closeHeader?.();
+    closeHeader = undefined;
+  };
+
+  // The header is a non-capturing overlay anchored to the top of the terminal,
+  // so it stays visible however far the transcript scrolls.
+  const pinHeader = (ui: ExtensionContext["ui"]): void => {
+    hideHeader();
+    void ui.custom<void>(
+      (_tui: TUI, theme: Theme, _keybindings, done) => {
+        closeHeader = () => done();
+        return headerComponent(theme, cfg);
+      },
+      {
+        overlay: true,
+        overlayOptions: { anchor: "top-left", width: "100%", nonCapturing: true },
+      },
+    );
+  };
 
   const apply = (ctx: ExtensionContext): void => {
     const ui = ctx.ui;
@@ -46,9 +69,12 @@ export default function pismFrame(pi: ExtensionAPI): void {
     ui.setTitle(titleText(cfg));
 
     if (showHeader) {
-      ui.setHeader((_tui: TUI, theme: Theme) => headerComponent(theme, cfg));
+      // Reserve the overlay's rows in pi's header slot so content starts below it.
+      ui.setHeader(() => headerSpacer());
+      pinHeader(ui);
     } else {
       ui.setHeader(undefined);
+      hideHeader();
     }
 
     if (showBar) {
@@ -63,6 +89,7 @@ export default function pismFrame(pi: ExtensionAPI): void {
 
   const clear = (ui: ExtensionContext["ui"]): void => {
     ui.setHeader(undefined);
+    hideHeader();
     ui.setWidget(BAR_KEY, undefined);
   };
 

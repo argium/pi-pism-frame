@@ -6,8 +6,8 @@ import { paletteByName, type Pastel } from "./palette";
  * forced (there is deliberately no full-viewport rectangle; pi owns the
  * screen, so we decorate the header/footer/title instead).
  *
- *  - "full":   header line + status bar + terminal title
- *  - "header": header line + terminal title
+ *  - "full":   pinned header + status bar + terminal title
+ *  - "header": pinned header + terminal title
  *  - "bar":    status bar + terminal title
  *  - "title":  terminal title only
  *  - "off":    nothing (extension stays dormant)

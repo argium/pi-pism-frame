@@ -16,6 +16,8 @@ function fakeUI() {
   const state: {
     title?: string;
     header?: Factory;
+    overlay?: { render(w: number): string[] };
+    overlayOptions?: unknown;
     widgets: Record<string, Factory>;
     notes: string[];
   } = { widgets: {}, notes: [] };
@@ -26,6 +28,15 @@ function fakeUI() {
     setTitle: (t: string) => (state.title = t),
     setHeader: (f: Factory) => (state.header = f),
     setWidget: (key: string, f: Factory) => (state.widgets[key] = f),
+    custom: (
+      factory: (tui: unknown, theme: unknown, kb: unknown, done: () => void) => { render(w: number): string[] },
+      options: { overlay?: boolean; overlayOptions?: unknown },
+    ) => {
+      assert.equal(options.overlay, true, "header must be an overlay");
+      state.overlay = factory(null, theme, null, () => (state.overlay = undefined));
+      state.overlayOptions = options.overlayOptions;
+      return Promise.resolve();
+    },
     notify: (msg: string) => state.notes.push(msg),
   };
 }
@@ -76,12 +87,12 @@ test("full style wires title + header + status", () => {
       const bar = ui.state.widgets["pism-bar"]!(null, ui.theme);
       assert.match(bar.render(30)[0], /calm-otter/);
 
-      // Render the header component the extension handed to pi.
-      const comp = ui.state.header!(null, ui.theme);
-      const [line] = comp.render(50);
-      assert.match(line, /calm-otter/);
-      assert.match(line, /mac/);
-      assert.match(line, /─/); // rule fills width
+      // pi's header slot only reserves space; the visible header is a pinned overlay.
+      assert.equal(ui.state.header!(null, ui.theme).render(50).length, 4);
+      assert.deepEqual(ui.state.overlayOptions, { anchor: "top-left", width: "100%", nonCapturing: true });
+      const [, label] = ui.state.overlay!.render(50);
+      assert.match(label, /calm-otter/);
+      assert.match(label, /mac/);
     },
   );
 });
@@ -93,8 +104,21 @@ test("bar style: status only, no header", () => {
     const ui = fakeUI();
     pi.handlers["session_start"](null, { ui } as never);
     assert.equal(ui.state.header, undefined, "no header in bar style");
+    assert.equal(ui.state.overlay, undefined, "no pinned header in bar style");
     assert.ok(ui.state.widgets["pism-bar"], "bar widget set in bar style");
     assert.equal(ui.state.title, "pism: zippy-rabbit");
+  });
+});
+
+test("switching to title style closes the pinned header", async () => {
+  await withEnvAsync({ PISM_SESSION_NAME: "calm-otter" }, async () => {
+    const pi = fakePi();
+    pismFrame(pi as never);
+    const ui = fakeUI();
+    pi.handlers["session_start"](null, { ui } as never);
+    assert.ok(ui.state.overlay);
+    await pi.commands["pism-frame"]("title", { ui } as never);
+    assert.equal(ui.state.overlay, undefined);
   });
 });
 
@@ -120,6 +144,7 @@ test("/pism-frame command changes style live", async () => {
       // Switch to title-only via the command.
       await pi.commands["pism-frame"]("title", { ui } as never);
       assert.equal(ui.state.header, undefined, "title style drops the header");
+      assert.equal(ui.state.overlay, undefined, "title style drops the pinned header");
       assert.equal(ui.state.widgets["pism-bar"], undefined, "title style drops the bar");
       assert.equal(ui.state.title, "pism: calm-otter");
       assert.ok(ui.state.notes.length > 0, "command should notify");
@@ -138,7 +163,7 @@ test("/pism-frame <name> activates from dormant", async () => {
     // Set a name (and a color) live; should switch style on to full.
     await pi.commands["pism-frame"]("calm-otter warning", { ui } as never);
     assert.equal(ui.state.title, "pism: calm-otter");
-    assert.ok(ui.state.header, "name activation shows header");
+    assert.ok(ui.state.overlay, "name activation pins the header");
     assert.ok(ui.state.widgets["pism-bar"], "name activation shows bar");
   });
 });

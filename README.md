@@ -1,12 +1,12 @@
 # pi-pism-frame
 
 A [pi](https://pi.dev) extension that **frames your session** — a colored, named
-header on top, a status bar, and the terminal tab title — so you always know
+header pinned to the top of the window, a status bar, and the terminal tab title — so you always know
 which session you're in. Built to pair with [pism](https://github.com/vandlol/pism)'s
 memorable session names, but it works on its own too.
 
 ```
-⬢ calm-otter  ·  mac ─────────────────────────────────────────
+▐ ⬢ calm-otter  ·  mac  (full-width colored band, pinned) ▌
   … your pi conversation …
                                               ⬢ calm-otter · mac
 ```
@@ -21,7 +21,7 @@ and title surfaces and nothing else. **You pick the style and color.**
 From git (works today, no npm account needed) — pin a released tag:
 
 ```sh
-pi install git:github.com/vandlol/pi-pism-frame@0.0.1
+pi install git:github.com/argium/pi-pism-frame
 ```
 
 From npm (stable releases, once published):
@@ -60,8 +60,8 @@ pi; set them yourself for standalone use):
 
 **Styles** (you choose — there is deliberately no full-screen rectangle):
 
-- `full` — header line + status bar + terminal title
-- `header` — header line + title
+- `full` — pinned header + status bar + terminal title
+- `header` — pinned header + title
 - `bar` — status bar + title
 - `title` — terminal title only
 - `off` — nothing

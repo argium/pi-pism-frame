@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { configFromEnv, parseColor, parseHex, parseStyle } from "../src/config";
-import { barLines, headerLines, plainWidth, rgbTo256, titleText } from "../src/frame";
+import { barLines, HEADER_ROWS, headerLines, plainWidth, rgbTo256, titleText } from "../src/frame";
 import { PALETTE, paletteForName, type RGB } from "../src/palette";
 
 // A stand-in for the pi Theme with the methods the frame uses.
@@ -104,14 +104,19 @@ test("barLines: arbitrary hex uses luminance text", () => {
   assert.match(line, /38;2;0;0;0m/); // light bg -> black text
 });
 
-test("headerLines fills the width with a rule and never overflows", () => {
-  const t = fakeTheme() as never;
-  const cfg = configFromEnv({ PISM_SESSION_NAME: "calm-otter", PISM_HOST: "mac" });
-  const [line] = headerLines(t, cfg, 40);
-  assert.match(line, /calm-otter/);
-  assert.match(line, /─/);
-  const narrow = headerLines(t, cfg, 3);
-  assert.doesNotMatch(narrow[0], /─/);
+test("headerLines is a full-width band with padding rows and a margin row", () => {
+  const t = fakeTheme("truecolor") as never;
+  const cfg = configFromEnv({ PISM_SESSION_NAME: "calm-otter", PISM_HOST: "mac", PISM_FRAME_COLOR: "#f0f0f0" });
+  const lines = headerLines(t, cfg, 40);
+  assert.equal(lines.length, HEADER_ROWS);
+  const visible = lines.map((l) => l.replace(/\[[0-9;]*m/g, ""));
+  assert.ok(visible.every((l) => plainWidth(l) === 40), "every row spans the width");
+  assert.match(visible[1], /calm-otter/);
+  assert.match(visible[1], /mac/);
+  assert.match(lines[1], /\[1m/); // bold label
+  assert.match(lines[0], /48;2;240;240;240m/);
+  assert.doesNotMatch(lines[3], /48;/); // margin row is unpainted
+  for (const narrow of headerLines(t, cfg, 3)) assert.equal(plainWidth(narrow.replace(/\[[0-9;]*m/g, "")), 3);
 });
 
 test("titleText prefixes host only when remote", () => {

@@ -4,6 +4,7 @@ import type { FrameConfig } from "./config";
 import { paletteForName, type Pastel, type RGB } from "./palette";
 
 const RESET = "\x1b[0m";
+const BOLD = "\x1b[1m";
 
 /** Visible width of a plain (un-styled) string, counting code points. */
 export function plainWidth(s: string): number {
@@ -49,41 +50,37 @@ export function resolvePastel(cfg: FrameConfig): Pastel | null {
   return null;
 }
 
-/** Style the header name segment according to the chosen color. */
-function styleName(theme: Theme, cfg: FrameConfig, text: string): string {
+/** Background and foreground SGR for the frame surfaces (bar and pinned header). */
+function frameColors(theme: Theme, cfg: FrameConfig): { bg: string; fg: string } {
   const truecolor = theme.getColorMode() === "truecolor";
-  switch (cfg.color.kind) {
-    case "pastel":
-      return `${fgSGR(cfg.color.pastel.bg, truecolor)}${text}${RESET}`;
-    case "auto":
-      return `${fgSGR(paletteForName(cfg.name || "pism").bg, truecolor)}${text}${RESET}`;
-    case "rgb":
-      return truecolor
-        ? `${fgSGR([cfg.color.r, cfg.color.g, cfg.color.b], true)}${text}${RESET}`
-        : theme.fg("accent", text);
-    case "theme":
-      return theme.fg(cfg.color.name, text);
+  const pastel = resolvePastel(cfg);
+  if (pastel) {
+    return { bg: bgSGR(pastel.bg, truecolor), fg: fgSGR(pastel.fg, truecolor) };
   }
+  if (cfg.color.kind === "rgb") {
+    const rgb: RGB = [cfg.color.r, cfg.color.g, cfg.color.b];
+    return { bg: bgSGR(rgb, truecolor), fg: textForRGB(rgb, truecolor) };
+  }
+  // Named theme color: flip its fg ansi to a background, pick contrasting text.
+  const name = cfg.color.kind === "theme" ? cfg.color.name : "accent";
+  const bg = theme.getFgAnsi(name).replace("[38;", "[48;");
+  const m = bg.match(/48;2;(\d+);(\d+);(\d+)/);
+  const fg = m
+    ? textForRGB([Number(m[1]), Number(m[2]), Number(m[3])], truecolor)
+    : fgSGR([255, 255, 255], truecolor);
+  return { bg, fg };
 }
 
-/** The plain (un-styled) left segment: "⬢ name  ·  host". */
-export function leftPlain(cfg: FrameConfig): string {
-  const base = `${cfg.icon} ${cfg.name}`;
-  return cfg.host ? `${base}  ·  ${cfg.host}` : base;
+/** The label shown on the bar and header: "icon name  ·  host". */
+function labelText(cfg: FrameConfig): string {
+  return `${cfg.icon} ${cfg.name}${cfg.host ? `  ·  ${cfg.host}` : ""}`;
 }
 
-/**
- * Header line: a colored "icon name · host" followed by a muted rule filling
- * the width. Pure given a theme + width.
- */
-export function headerLines(theme: Theme, cfg: FrameConfig, width: number): string[] {
-  if (width <= 0) return [""];
-  const nameSeg = styleName(theme, cfg, `${cfg.icon} ${cfg.name}`);
-  const hostSeg = cfg.host ? theme.fg("muted", `  ·  ${cfg.host}`) : "";
-  const used = plainWidth(leftPlain(cfg));
-  const ruleLen = width - used - 1;
-  const rule = ruleLen > 0 ? " " + theme.fg("borderMuted", "─".repeat(ruleLen)) : "";
-  return [nameSeg + hostSeg + rule];
+/** One full-width row of `text` (left-aligned, clipped to `width`) on the frame colors. */
+function paintedRow(colors: { bg: string; fg: string }, text: string, width: number, bold = false): string {
+  const clipped = Array.from(text).slice(0, width).join("");
+  const pad = " ".repeat(Math.max(0, width - plainWidth(clipped)));
+  return `${colors.bg}${colors.fg}${bold ? BOLD : ""}${clipped}${pad}${RESET}`;
 }
 
 /**
@@ -94,36 +91,25 @@ export function headerLines(theme: Theme, cfg: FrameConfig, width: number): stri
  */
 export function barLines(theme: Theme, cfg: FrameConfig, width: number): string[] {
   if (width <= 0) return [""];
-  const truecolor = theme.getColorMode() === "truecolor";
+  return [paintedRow(frameColors(theme, cfg), ` ${labelText(cfg)} `, width)];
+}
 
-  let bg: string;
-  let fg: string;
-  const pastel =
-    cfg.color.kind === "pastel"
-      ? cfg.color.pastel
-      : cfg.color.kind === "auto"
-        ? paletteForName(cfg.name || "pism")
-        : null;
-  if (pastel) {
-    bg = bgSGR(pastel.bg, truecolor);
-    fg = fgSGR(pastel.fg, truecolor);
-  } else if (cfg.color.kind === "rgb") {
-    const rgb: RGB = [cfg.color.r, cfg.color.g, cfg.color.b];
-    bg = bgSGR(rgb, truecolor);
-    fg = textForRGB(rgb, truecolor);
-  } else {
-    // Named theme color: flip its fg ansi to a background, pick contrasting text.
-    const name = cfg.color.kind === "theme" ? cfg.color.name : "accent";
-    bg = theme.getFgAnsi(name).replace("[38;", "[48;");
-    const m = bg.match(/48;2;(\d+);(\d+);(\d+)/);
-    fg = m
-      ? textForRGB([Number(m[1]), Number(m[2]), Number(m[3])], truecolor)
-      : fgSGR([255, 255, 255], truecolor);
-  }
+/** Rows the pinned header occupies: padding, label, padding, margin. */
+export const HEADER_ROWS = 4;
 
-  const inner = ` ${cfg.icon} ${cfg.name}${cfg.host ? `  ·  ${cfg.host}` : ""} `;
-  const pad = Math.max(0, width - plainWidth(inner));
-  return [`${bg}${fg}${inner}${" ".repeat(pad)}${RESET}`];
+/**
+ * Pinned header: a full-width colored band — a padding row, the bold label
+ * (indented), a padding row — followed by one unpainted margin row. Pure given a theme + width.
+ */
+export function headerLines(theme: Theme, cfg: FrameConfig, width: number): string[] {
+  if (width <= 0) return Array(HEADER_ROWS).fill("");
+  const colors = frameColors(theme, cfg);
+  return [
+    paintedRow(colors, "", width),
+    paintedRow(colors, `  ${labelText(cfg)}`, width, true),
+    paintedRow(colors, "", width),
+    " ".repeat(width),
+  ];
 }
 
 /** Terminal window/tab title (plain text, no escapes). */
@@ -132,11 +118,21 @@ export function titleText(cfg: FrameConfig): string {
   return `pism: ${who}`;
 }
 
-/** A minimal Component wrapping headerLines — the official render(width) contract. */
+/** The pinned header, drawn as an overlay so it stays put while the transcript scrolls. */
 export function headerComponent(theme: Theme, cfg: FrameConfig): Component {
   return {
     render(width: number): string[] {
       return headerLines(theme, cfg, width);
+    },
+    invalidate(): void {},
+  };
+}
+
+/** Blank rows in pi's header slot so the transcript starts below the pinned header. */
+export function headerSpacer(): Component {
+  return {
+    render(): string[] {
+      return Array(HEADER_ROWS).fill("");
     },
     invalidate(): void {},
   };
