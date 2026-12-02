@@ -14,6 +14,7 @@ import {
 } from "./config";
 import { paletteForName } from "./palette";
 import { barComponent, headerComponent, headerSpacer, titleText } from "./frame";
+import { readPullRequest, type PullRequest } from "./pull-request";
 
 const BAR_KEY = "pism-bar";
 const COMMAND = "pism-frame";
@@ -24,12 +25,35 @@ export default function pismFrame(pi: ExtensionAPI): void {
   let overrides = { ...defaults, name: "" };
   let firstName = "";
   let ownsTitle = false;
-  // Closes the pinned header overlay, if one is showing.
   let closeHeader: (() => void) | undefined;
+  let renderHeader: (() => void) | undefined;
+  let pullRequest: PullRequest | undefined;
+  let lookup: AbortController | undefined;
+
+  const clearPullRequest = (): void => {
+    lookup?.abort();
+    lookup = undefined;
+    pullRequest = undefined;
+  };
+
+  const refreshPullRequest = (ctx: ExtensionContext): void => {
+    if (!renderHeader || !overrides.showPullRequest) return;
+    lookup?.abort();
+    const request = new AbortController();
+    lookup = request;
+    void readPullRequest((...args) => pi.exec(...args), ctx.cwd, request.signal).then((result) => {
+      if (request.signal.aborted) return;
+      lookup = undefined;
+      if (!pullRequest && !result) return;
+      pullRequest = result;
+      renderHeader?.();
+    });
+  };
 
   const hideHeader = (): void => {
     closeHeader?.();
     closeHeader = undefined;
+    renderHeader = undefined;
   };
 
   // The header is a non-capturing overlay anchored to the top of the terminal,
@@ -37,9 +61,10 @@ export default function pismFrame(pi: ExtensionAPI): void {
   const pinHeader = (ui: ExtensionContext["ui"], cfg: FrameConfig): void => {
     hideHeader();
     void ui.custom<void>(
-      (_tui: TUI, theme: Theme, _keybindings, done) => {
+      (tui: TUI, theme: Theme, _keybindings, done) => {
         closeHeader = () => done();
-        return headerComponent(theme, cfg);
+        renderHeader = () => tui.requestRender();
+        return headerComponent(theme, cfg, () => pullRequest);
       },
       {
         overlay: true,
@@ -57,6 +82,7 @@ export default function pismFrame(pi: ExtensionAPI): void {
     const ui = ctx.ui;
     if (!cfg.name || cfg.style === "off") {
       clear(ui);
+      clearPullRequest();
       if (ownsTitle) ui.setTitle(pi.getSessionName() || "pi");
       ownsTitle = false;
       return cfg;
@@ -72,10 +98,13 @@ export default function pismFrame(pi: ExtensionAPI): void {
     if (showHeader && ctx.mode === "tui") {
       // Reserve the overlay's rows in pi's header slot so content starts below it.
       ui.setHeader(() => headerSpacer());
+      const alreadyVisible = Boolean(renderHeader);
       pinHeader(ui, cfg);
+      if (!alreadyVisible) refreshPullRequest(ctx);
     } else {
       ui.setHeader(undefined);
       hideHeader();
+      clearPullRequest();
     }
 
     if (showBar) {
@@ -101,9 +130,13 @@ export default function pismFrame(pi: ExtensionAPI): void {
     defaults = configFromSettings("pismFrame" in settings ? settings.pismFrame : undefined);
     overrides = { ...defaults, name: "" };
     firstName = "";
+    hideHeader();
+    clearPullRequest();
     apply(ctx);
   });
   pi.on("session_info_changed", (_event, ctx) => { apply(ctx); });
+  pi.on("agent_settled", (_event, ctx) => { refreshPullRequest(ctx); });
+  pi.on("session_shutdown", () => { clearPullRequest(); });
 
   // Live control: `/pism-frame [style] [color]`
   pi.registerCommand(COMMAND, {

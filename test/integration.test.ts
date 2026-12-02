@@ -11,7 +11,7 @@ function fakeTheme() {
   };
 }
 
-function fakeUI() {
+function fakeUI(requestRender = () => {}) {
   type Factory = ((tui: unknown, theme: unknown) => { render(w: number): string[] }) | undefined;
   const state: {
     title?: string;
@@ -33,7 +33,7 @@ function fakeUI() {
       options: { overlay?: boolean; overlayOptions?: unknown },
     ) => {
       assert.equal(options.overlay, true, "header must be an overlay");
-      state.overlay = factory(null, theme, null, () => (state.overlay = undefined));
+      state.overlay = factory({ requestRender }, theme, null, () => (state.overlay = undefined));
       state.overlayOptions = options.overlayOptions;
       return Promise.resolve();
     },
@@ -41,7 +41,7 @@ function fakeUI() {
   };
 }
 
-function fakePi(pismFrame: Record<string, string> = {}) {
+function fakePi(pismFrame: Record<string, unknown> = {}) {
   const handlers: Record<string, (e: unknown, ctx: unknown) => unknown> = {};
   const commands: Record<string, (args: string, ctx: unknown) => unknown> = {};
   return {
@@ -49,6 +49,7 @@ function fakePi(pismFrame: Record<string, string> = {}) {
     commands,
     getSettings: () => ({ pismFrame }),
     getSessionName: (): string | undefined => undefined,
+    exec: async (_command: string, _args: string[]) => ({ code: 1, stdout: "" }),
     on: (event: string, h: (e: unknown, ctx: unknown) => unknown) => (handlers[event] = h),
     registerCommand: (name: string, opts: { handler: (a: string, c: unknown) => unknown }) =>
       (commands[name] = opts.handler),
@@ -98,6 +99,43 @@ test("RPC mode keeps the title without opening the persistent overlay", () => {
   pi.handlers.session_info_changed(null, ctx);
   assert.equal(ui.state.title, "pism: Renamed");
   assert.equal(ui.state.overlay, undefined);
+});
+
+test("the terminal header updates after the PR lookup without reopening the overlay", { timeout: 1_000 }, async () => {
+  const pi = fakePi({ style: "header", name: "work" });
+  pi.exec = async (command, args) => {
+    if (command === "git") return { code: 0, stdout: args[0] === "symbolic-ref"
+      ? "refs/heads/header" : "origin\tgit@github.com:acme/app.git (fetch)" };
+    if (args[0] === "pr") return {
+      code: 0, stdout: JSON.stringify({ state: "OPEN", number: 42, url: "https://github.com/acme/app/pull/42" }),
+    };
+    return { code: 1, stdout: "" }; // Link still works without review-thread scope.
+  };
+  pismFrame(pi as never);
+  const rendered = Promise.withResolvers<void>();
+  const ui = fakeUI(rendered.resolve);
+  pi.handlers.session_start(null, { ui, mode: "tui", cwd: "." });
+  const overlay = ui.state.overlay!;
+  assert.doesNotMatch(overlay.render(72)[1], /#42/);
+  await rendered.promise;
+  assert.equal(ui.state.overlay, overlay);
+  assert.match(overlay.render(72)[1], /#42/);
+});
+
+test("disabling PR details keeps the header without running Git", () => {
+  const pi = fakePi({ style: "header", name: "work", showPullRequest: false });
+  let calls = 0;
+  pi.exec = async () => {
+    calls++;
+    return { code: 1, stdout: "" };
+  };
+  pismFrame(pi as never);
+  const ui = fakeUI();
+  const ctx = { ui, mode: "tui", cwd: "." };
+  pi.handlers.session_start(null, ctx);
+  pi.handlers.agent_settled(null, ctx);
+  assert.ok(ui.state.overlay);
+  assert.equal(calls, 0);
 });
 
 test("full style wires title + header + status", () => {

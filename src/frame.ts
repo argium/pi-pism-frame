@@ -1,10 +1,17 @@
 import type { Theme } from "@earendil-works/pi-coding-agent";
-import type { Component } from "@earendil-works/pi-tui";
+import {
+  hyperlink, replaceControlCharacters, truncateToWidth, visibleWidth, type Component,
+} from "@earendil-works/pi-tui";
 import type { FrameConfig } from "./config";
 import { paletteForName, type Pastel, type RGB } from "./palette";
+import type { PullRequest } from "./pull-request";
 
 const RESET = "\x1b[0m";
 const BOLD = "\x1b[1m";
+const GITHUB_LOGO = "\uF09B";
+const AZURE_DEVOPS_LOGO = "\uEBE8";
+const DAY_MS = 86_400_000;
+const MIN_NAME_COLUMNS = 20;
 
 /** Visible width of a plain (un-styled) string, counting code points. */
 export function plainWidth(s: string): number {
@@ -71,16 +78,36 @@ function frameColors(theme: Theme, cfg: FrameConfig): { bg: string; fg: string }
   return { bg, fg };
 }
 
-/** The label shown on the bar and header: "icon name  ·  host". */
-function labelText(cfg: FrameConfig): string {
-  return `${cfg.icon} ${cfg.name}${cfg.host ? `  ·  ${cfg.host}` : ""}`;
+/** Build the frame label, reserving room for the PR number before fitting the detail. */
+function labelText(cfg: FrameConfig, width: number, pr?: PullRequest): string {
+  let name = replaceControlCharacters(`${cfg.icon} ${cfg.name}`);
+  const host = cfg.host ? `  ·  ${replaceControlCharacters(cfg.host)}` : "";
+  if (!pr) return name + host;
+  const label = pr.service === "github"
+    ? `${GITHUB_LOGO} ${hyperlink(`#${pr.number}`, pr.url)}`
+    : `${AZURE_DEVOPS_LOGO} ${hyperlink(`!${pr.number}`, pr.url)}`;
+  const suffix = ` · ${label}`;
+  const nameWidth = width - visibleWidth(suffix);
+  if (nameWidth < 1) return name + host;
+  let detail = "";
+  const comments = pr.comments;
+  if (comments) {
+    const count = `  ${comments.count} open ${comments.count === 1 ? "comment" : "comments"}`;
+    const days = comments.oldest === undefined ? undefined
+      : Math.max(0, Math.floor((Date.now() - comments.oldest) / DAY_MS));
+    const age = days === undefined ? "" : days === 0 ? " from today"
+      : ` from ${days} ${days === 1 ? "day" : "days"} ago`;
+    const roomForDetail = nameWidth - Math.min(visibleWidth(name), MIN_NAME_COLUMNS);
+    if (count.length <= roomForDetail) detail = count + (count.length + age.length <= roomForDetail ? age : "");
+  }
+  name = truncateToWidth(name, nameWidth - detail.length, "…");
+  return name + suffix + detail + host;
 }
 
 /** One full-width row of `text` (left-aligned, clipped to `width`) on the frame colors. */
 function paintedRow(colors: { bg: string; fg: string }, text: string, width: number, bold = false): string {
-  const clipped = Array.from(text).slice(0, width).join("");
-  const pad = " ".repeat(Math.max(0, width - plainWidth(clipped)));
-  return `${colors.bg}${colors.fg}${bold ? BOLD : ""}${clipped}${pad}${RESET}`;
+  const row = truncateToWidth(text, width, "", true);
+  return `${colors.bg}${colors.fg}${bold ? BOLD : ""}${row}${RESET}`;
 }
 
 /**
@@ -91,7 +118,7 @@ function paintedRow(colors: { bg: string; fg: string }, text: string, width: num
  */
 export function barLines(theme: Theme, cfg: FrameConfig, width: number): string[] {
   if (width <= 0) return [""];
-  return [paintedRow(frameColors(theme, cfg), ` ${labelText(cfg)} `, width)];
+  return [paintedRow(frameColors(theme, cfg), ` ${labelText(cfg, width - 1)} `, width)];
 }
 
 /** Rows the pinned header occupies: padding, label, padding, margin. */
@@ -101,12 +128,12 @@ export const HEADER_ROWS = 4;
  * Pinned header: a full-width colored band — a padding row, the bold label
  * (indented), a padding row — followed by one unpainted margin row. Pure given a theme + width.
  */
-export function headerLines(theme: Theme, cfg: FrameConfig, width: number): string[] {
+export function headerLines(theme: Theme, cfg: FrameConfig, width: number, pr?: PullRequest): string[] {
   if (width <= 0) return Array(HEADER_ROWS).fill("");
   const colors = frameColors(theme, cfg);
   return [
     paintedRow(colors, "", width),
-    paintedRow(colors, `  ${labelText(cfg)}`, width, true),
+    paintedRow(colors, `  ${labelText(cfg, width - 2, pr)}`, width, true),
     paintedRow(colors, "", width),
     " ".repeat(width),
   ];
@@ -119,10 +146,12 @@ export function titleText(cfg: FrameConfig): string {
 }
 
 /** The pinned header, drawn as an overlay so it stays put while the transcript scrolls. */
-export function headerComponent(theme: Theme, cfg: FrameConfig): Component {
+export function headerComponent(
+  theme: Theme, cfg: FrameConfig, getPullRequest: () => PullRequest | undefined,
+): Component {
   return {
     render(width: number): string[] {
-      return headerLines(theme, cfg, width);
+      return headerLines(theme, cfg, width, getPullRequest());
     },
     invalidate(): void {},
   };

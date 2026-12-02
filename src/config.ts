@@ -52,6 +52,8 @@ export interface FrameConfig {
   color: FrameColor;
   /** Glyph shown before the name. */
   icon: string;
+  /** Look up the current branch's open pull request for the pinned header. */
+  showPullRequest: boolean;
 }
 
 export function parseStyle(raw: string | undefined): FrameStyle {
@@ -122,6 +124,10 @@ export function configFromSettings(settings: unknown, env: NodeJS.ProcessEnv = p
   }
   const style = field("style");
   const color = field("color");
+  const showPullRequest = (settings as Record<string, unknown> | undefined)?.showPullRequest;
+  if (showPullRequest !== undefined && typeof showPullRequest !== "boolean") {
+    throw new Error("pismFrame.showPullRequest must be a boolean");
+  }
   if (style !== undefined && !isStyleWord(style)) throw new Error(`Unknown pismFrame.style: ${style}`);
   if (color !== undefined && color !== "auto" && !isColorToken(color)) throw new Error(`Unknown pismFrame.color: ${color}`);
   return {
@@ -130,5 +136,6 @@ export function configFromSettings(settings: unknown, env: NodeJS.ProcessEnv = p
     style: parseStyle(style),
     color: parseColor(color),
     icon: field("icon") ?? "⬢",
+    showPullRequest: showPullRequest ?? true,
   };
 }

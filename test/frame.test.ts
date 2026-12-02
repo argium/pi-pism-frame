@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { getOsc8LinkAtColumn, stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
 import { configFromSettings, parseColor, parseHex, parseStyle } from "../src/config";
 import { barLines, HEADER_ROWS, headerLines, plainWidth, rgbTo256, titleText } from "../src/frame";
 import { PALETTE, paletteForName, type RGB } from "../src/palette";
@@ -117,6 +118,28 @@ test("headerLines is a full-width band with padding rows and a margin row", () =
   assert.match(lines[0], /48;2;240;240;240m/);
   assert.doesNotMatch(lines[3], /48;/); // margin row is unpainted
   for (const narrow of headerLines(t, cfg, 3)) assert.equal(plainWidth(narrow.replace(/\[[0-9;]*m/g, "")), 3);
+});
+
+test("the pinned header links the PR number and shows the age of the oldest open thread", () => {
+  const theme = fakeTheme("truecolor") as never;
+  const config = configFromSettings({ name: "Header layout", host: "" });
+  const url = "https://github.com/acme/app/pull/42";
+  const line = headerLines(theme, config, 72, {
+    service: "github", number: 42, url,
+    comments: { count: 5, oldest: Date.now() - 3 * 86_400_000 },
+  })[1];
+  const plain = stripTerminalSequences(line);
+  assert.match(plain, /Header layout · . #42  5 open comments from 3 days ago/u);
+  assert.equal(getOsc8LinkAtColumn(line, visibleWidth(plain.split("#42")[0])), url);
+  assert.equal(visibleWidth(line), 72);
+
+  const narrow = headerLines(theme, { ...config, name: "Very long session name that must fit" }, 24, {
+    service: "azure", number: 7, url: "https://dev.azure.com/acme/project/_git/app/pullrequest/7",
+    comments: { count: 5 },
+  })[1];
+  assert.match(stripTerminalSequences(narrow), / · . !7/u);
+  assert.doesNotMatch(stripTerminalSequences(narrow), /open/);
+  assert.equal(visibleWidth(narrow), 24);
 });
 
 test("titleText prefixes host only when remote", () => {
