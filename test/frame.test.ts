@@ -148,6 +148,18 @@ test("the pinned header links the PR number and shows the build state and the ag
   assert.equal(visibleWidth(narrow), 24);
 });
 
+test("a truncated session name does not reset the band colour for the PR link after it", () => {
+  const theme = fakeTheme("truecolor") as never;
+  const config = configFromSettings({ name: "Very long session name that must be clipped", host: "" });
+  const line = headerLines(theme, config, 40, {
+    service: "azure", number: 7, url: "https://dev.azure.com/acme/project/_git/app/pullrequest/7",
+  })[1];
+  assert.match(stripTerminalSequences(line), /… · . !7/u);
+  const resets = line.split("[0m").slice(1, -1);
+  assert.ok(resets.length > 0);
+  for (const after of resets) assert.match(after, /^\[48;/);
+});
+
 test("titleText prefixes host only when remote", () => {
   assert.equal(titleText(configFromSettings({ name: "api", host: "mac" })), "pism: mac:api");
   assert.equal(titleText(configFromSettings({ name: "api", host: "local" })), "pism: api");

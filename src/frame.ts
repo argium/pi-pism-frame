@@ -115,8 +115,10 @@ function labelText(cfg: FrameConfig, width: number, pr?: PullRequest): string {
 
 /** One full-width row of `text` (left-aligned, clipped to `width`) on the frame colors. */
 function paintedRow(colors: { bg: string; fg: string }, text: string, width: number, bold = false): string {
-  const row = truncateToWidth(text, width, "", true);
-  return `${colors.bg}${colors.fg}${bold ? BOLD : ""}${row}${RESET}`;
+  const paint = `${colors.bg}${colors.fg}${bold ? BOLD : ""}`;
+  // truncateToWidth ends a clipped name with a reset, which would drop the background for the PR link after it.
+  const row = truncateToWidth(text, width, "", true).replaceAll(RESET, `${RESET}${paint}`);
+  return `${paint}${row}${RESET}`;
 }
 
 /**
