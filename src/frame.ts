@@ -90,15 +90,24 @@ function labelText(cfg: FrameConfig, width: number, pr?: PullRequest): string {
   const nameWidth = width - visibleWidth(suffix);
   if (nameWidth < 1) return name + host;
   let detail = "";
+  const roomForDetail = nameWidth - Math.min(visibleWidth(name), MIN_NAME_COLUMNS);
+  const addDetail = (text: string): boolean => {
+    if (detail.length + text.length > roomForDetail) return false;
+    detail += text;
+    return true;
+  };
+  if (pr.build) {
+    const { state, count } = pr.build;
+    addDetail(`  ${count === 1 ? "build" : `${count} builds`} ${state}`);
+  }
   const comments = pr.comments;
   if (comments) {
     const count = `  ${comments.count} open ${comments.count === 1 ? "comment" : "comments"}`;
-    const days = comments.oldest === undefined ? undefined
-      : Math.max(0, Math.floor((Date.now() - comments.oldest) / DAY_MS));
+    const days = comments.newest === undefined ? undefined
+      : Math.max(0, Math.floor((Date.now() - comments.newest) / DAY_MS));
     const age = days === undefined ? "" : days === 0 ? " from today"
       : ` from ${days} ${days === 1 ? "day" : "days"} ago`;
-    const roomForDetail = nameWidth - Math.min(visibleWidth(name), MIN_NAME_COLUMNS);
-    if (count.length <= roomForDetail) detail = count + (count.length + age.length <= roomForDetail ? age : "");
+    if (addDetail(count)) addDetail(age);
   }
   name = truncateToWidth(name, nameWidth - detail.length, "…");
   return name + suffix + detail + host;

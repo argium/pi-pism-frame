@@ -120,18 +120,24 @@ test("headerLines is a full-width band with padding rows and a margin row", () =
   for (const narrow of headerLines(t, cfg, 3)) assert.equal(plainWidth(narrow.replace(/\[[0-9;]*m/g, "")), 3);
 });
 
-test("the pinned header links the PR number and shows the age of the oldest open thread", () => {
+test("the pinned header links the PR number and shows the build state and the age of the newest open thread", () => {
   const theme = fakeTheme("truecolor") as never;
   const config = configFromSettings({ name: "Header layout", host: "" });
   const url = "https://github.com/acme/app/pull/42";
   const line = headerLines(theme, config, 72, {
     service: "github", number: 42, url,
-    comments: { count: 5, oldest: Date.now() - 3 * 86_400_000 },
+    comments: { count: 5, newest: Date.now() - 3 * 86_400_000 },
+    build: { state: "failed", count: 1 },
   })[1];
   const plain = stripTerminalSequences(line);
-  assert.match(plain, /Header layout · . #42  5 open comments from 3 days ago/u);
+  assert.match(plain, /Header layout · . #42  build failed  5 open comments from 3 days ago/u);
   assert.equal(getOsc8LinkAtColumn(line, visibleWidth(plain.split("#42")[0])), url);
   assert.equal(visibleWidth(line), 72);
+
+  const plural = stripTerminalSequences(headerLines(theme, config, 72, {
+    service: "github", number: 42, url, build: { state: "failed", count: 2 },
+  })[1]);
+  assert.match(plural, /#42  2 builds failed/u);
 
   const narrow = headerLines(theme, { ...config, name: "Very long session name that must fit" }, 24, {
     service: "azure", number: 7, url: "https://dev.azure.com/acme/project/_git/app/pullrequest/7",

@@ -17,24 +17,50 @@ const GITHUB_THREADS = `query($owner: String!, $repository: String!, $number: In
   }
 }`;
 
-type CommentSummary = { count: number; oldest?: number };
+type CommentSummary = { count: number; newest?: number };
+type BuildOutcome = "failed" | "running" | "passed";
+/** The most urgent build state, with how many builds or checks are in it. */
+type BuildSummary = { state: BuildOutcome; count: number };
 export type PullRequest = {
   service: "github" | "azure";
   number: number;
   url: string;
   comments?: CommentSummary;
+  build?: BuildSummary;
 };
 
 type Run = (command: string, args: string[]) => Promise<string>;
 type Exec = (...args: Parameters<ExtensionAPI["exec"]>) => Promise<{ code: number; stdout: string }>;
 
 function summarize(dates: (string | undefined)[]): CommentSummary {
-  let oldest: number | undefined;
+  let newest: number | undefined;
   for (const date of dates) {
     const time = typeof date === "string" ? Date.parse(date) : NaN;
-    if (Number.isFinite(time) && (oldest === undefined || time < oldest)) oldest = time;
+    if (Number.isFinite(time) && (newest === undefined || time > newest)) newest = time;
   }
-  return { count: dates.length, oldest };
+  return { count: dates.length, newest };
+}
+
+/** Reports the most urgent state present: any failure wins, then running, then passed. */
+function summarizeBuilds(outcomes: (BuildOutcome | undefined)[]): BuildSummary | undefined {
+  for (const state of ["failed", "running", "passed"] as const) {
+    const count = outcomes.filter((outcome) => outcome === state).length;
+    if (count > 0) return { state, count };
+  }
+  return undefined;
+}
+
+// CheckRun reports `conclusion`; a commit status reports `state`. Cancelled, skipped and neutral checks are ignored.
+type GitHubCheck = { status?: string; conclusion?: string | null; state?: string };
+const GITHUB_FAILED = new Set(["FAILURE", "TIMED_OUT", "STARTUP_FAILURE", "ERROR"]);
+
+function githubOutcome(check: GitHubCheck): BuildOutcome | undefined {
+  const result = check?.conclusion || check?.state;
+  if (result && GITHUB_FAILED.has(result)) return "failed";
+  const unfinished = (check?.status !== undefined && check.status !== "COMPLETED") ||
+    result === "PENDING" || result === "EXPECTED";
+  if (unfinished) return "running";
+  return result === "SUCCESS" ? "passed" : undefined;
 }
 
 type GitHubThread = { isResolved?: boolean; comments?: { nodes?: { createdAt?: string }[] } };
@@ -43,13 +69,14 @@ type GitHubPage = {
 };
 
 async function githubPullRequest(run: Run): Promise<PullRequest | undefined> {
-  const pr = JSON.parse(await run("gh", ["pr", "view", "--json", "state,url,number"]));
+  const pr = JSON.parse(await run("gh", ["pr", "view", "--json", "state,url,number,statusCheckRollup"]));
   if (pr?.state !== "OPEN" || typeof pr.url !== "string") return undefined;
   const link = GITHUB_LINK.exec(pr.url);
   if (!link || pr.number !== Number(link[3]) || !validNumber(pr.number)) return undefined;
 
   const [, owner, repository] = link;
   const result: PullRequest = { service: "github", number: pr.number, url: pr.url };
+  if (Array.isArray(pr.statusCheckRollup)) result.build = summarizeBuilds(pr.statusCheckRollup.map(githubOutcome));
   try {
     const pages: GitHubPage[] = JSON.parse(await run("gh", [
       "api", "graphql", "--paginate", "--slurp", "-f", `query=${GITHUB_THREADS}`,
@@ -88,6 +115,21 @@ function parseAzureRemote(remote: string): AzureRepo | undefined {
 
 function validNumber(number: unknown): number is number {
   return typeof number === "number" && Number.isSafeInteger(number) && number > 0;
+}
+
+type AzureBuild = { status?: string; result?: string; definition?: { id?: number } };
+
+/** Azure reports one build per run; only the newest run of each pipeline counts. */
+function azureBuildSummary(builds: AzureBuild[]): BuildSummary | undefined {
+  const newestPerPipeline = new Map<number | undefined, AzureBuild>();
+  for (const build of builds) {
+    if (build && !newestPerPipeline.has(build.definition?.id)) newestPerPipeline.set(build.definition?.id, build);
+  }
+  return summarizeBuilds([...newestPerPipeline.values()].map((build): BuildOutcome | undefined => {
+    if (build.status !== "completed") return "running";
+    if (build.result === "failed") return "failed";
+    return build.result === "succeeded" || build.result === "partiallySucceeded" ? "passed" : undefined;
+  }));
 }
 
 type AzureThread = {
@@ -133,6 +175,15 @@ async function azurePullRequest(
   const result: PullRequest = {
     service: "azure", number, url: `${projectUrl}/_git/${repository}/pullrequest/${number}`,
   };
+  try {
+    // Pull request builds run against the merge ref; the API lists the newest first.
+    const builds = await get<AzureBuild>(`${projectUrl}/_apis/build/builds`, {
+      branchName: `refs/pull/${number}/merge`, queryOrder: "queueTimeDescending", "$top": "50",
+    });
+    result.build = azureBuildSummary(builds);
+  } catch {
+    // Builds are optional detail; a failure here must not hide the PR or its comments.
+  }
   try {
     const threads = await get<AzureThread>(`${api}/${number}/threads`);
     const dates = threads.flatMap((thread) => {
