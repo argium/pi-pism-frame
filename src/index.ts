@@ -18,11 +18,12 @@ import { readPullRequest, type PullRequest } from "./pull-request";
 
 const BAR_KEY = "pism-bar";
 const COMMAND = "pism-frame";
+const HELP = "Set the pism session frame: /pism-frame [full|header|bar|title|off] [color|#hex]";
 
 /** Frame the current Pi session using the pismFrame block in Pi settings. */
 export default function pismFrame(pi: ExtensionAPI): void {
   let defaults = configFromSettings(undefined);
-  let overrides = { ...defaults, name: "" };
+  let overrides = defaults;
   let firstName = "";
   let ownsTitle = false;
   let closeHeader: (() => void) | undefined;
@@ -83,7 +84,7 @@ export default function pismFrame(pi: ExtensionAPI): void {
   };
 
   const apply = (ctx: ExtensionContext): FrameConfig => {
-    const cfg = { ...overrides, name: overrides.name || pi.getSessionName() || defaults.name };
+    const cfg = { ...overrides, name: pi.getSessionName() || defaults.name };
     firstName ||= cfg.name;
     if (cfg.color.kind === "auto" && firstName) {
       cfg.color = { kind: "pastel", pastel: paletteForName(firstName) };
@@ -144,7 +145,7 @@ export default function pismFrame(pi: ExtensionAPI): void {
   pi.on("session_start", (_event, ctx) => {
     const settings = pi.getSettings();
     defaults = configFromSettings("pismFrame" in settings ? settings.pismFrame : undefined);
-    overrides = { ...defaults, name: "" };
+    overrides = defaults;
     firstName = "";
     runningPrompt = undefined;
     hideHeader();
@@ -172,42 +173,45 @@ export default function pismFrame(pi: ExtensionAPI): void {
 
   // Live control: `/pism-frame [style] [color]`
   pi.registerCommand(COMMAND, {
-    description:
-      "Set the pism session frame: /pism-frame [name] [full|header|bar|title|off] [color|#hex]; use /pism-frame reset to follow the session name",
+    description: HELP,
     handler: async (args, ctx) => {
       const arg = (args ?? "").trim();
-      if (arg === "reset") {
-        overrides = { ...overrides, name: "" };
-      } else if (arg) {
-        overrides = applyArgs(overrides, arg);
-      }
-      const cfg = apply(ctx);
-      ctx.ui.notify(
+      const status = (cfg: FrameConfig): string =>
         cfg.name
           ? `pism frame: ${cfg.name} · ${cfg.style}${cfg.style === "off" ? "" : ` (${describeColor(cfg)})`}`
-          : "pism frame: set a name with  /pism-frame <name>",
-        "info",
-      );
+          : "pism frame: no session name; name the session in Pi or set pismFrame.name";
+      if (!arg) {
+        ctx.ui.notify(
+          `${HELP}
+${status({ ...overrides, name: pi.getSessionName() || defaults.name })}`,
+          "info",
+        );
+        return;
+      }
+      try {
+        overrides = applyArgs(overrides, arg);
+      } catch (error) {
+        ctx.ui.notify(error instanceof Error ? error.message : String(error), "warning");
+        return;
+      }
+      ctx.ui.notify(status(apply(ctx)), "info");
     },
   });
 }
 
 /**
  * Parse `/pism-frame` args. Tokens are classified: an exact style word sets the
- * style, a theme-color name or #hex sets the color, and anything else is taken
- * as the session name (so `/pism-frame calm-otter bar warning` works). Setting
- * a name while dormant switches the style on.
+ * style, a theme-color name or #hex sets the color. Anything else is rejected.
  */
 function applyArgs(cfg: FrameConfig, arg: string): FrameConfig {
   const tokens = arg.split(/\s+/).filter(Boolean);
-  let { style, color, name } = cfg;
+  let { style, color } = cfg;
   for (const tok of tokens) {
     if (isStyleWord(tok)) style = parseStyle(tok);
     else if (isColorToken(tok)) color = parseColor(tok);
-    else name = tok;
+    else throw new Error(`pism frame: unknown argument "${tok}"`);
   }
-
-  return { ...cfg, style, color, name };
+  return { ...cfg, style, color };
 }
 
 function messageText(content: unknown): string | undefined {

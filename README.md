@@ -39,7 +39,7 @@ pi -e ./dist/index.js
 > Stable releases ship to npm; pre-releases are git-only (`…@<tag>`). See
 > [CONTRIBUTING.md](CONTRIBUTING.md) for the release model.
 
-The frame appears when Pi has a session name, a fallback name is configured, or you supply a temporary name with `/pism-frame`.
+The frame appears when Pi has a session name or a fallback name is configured.
 
 ---
 
@@ -61,7 +61,7 @@ Add a `pismFrame` object to Pi's user settings (`~/.pi/agent/settings.json`) or 
 | `name` | Fallback when Pi hasn't named the session | Launcher's `PISM_SESSION_NAME`, if supplied |
 | `host` | Optional host label | Launcher's `PISM_HOST`, if supplied |
 
-Move any former `PISM_FRAME_STYLE`, `PISM_FRAME_COLOR` and `PISM_FRAME_ICON` preferences into this block. In-session commands don't write settings. `/pism-frame reset` clears the temporary name and resumes following Pi's session name.
+Move any former `PISM_FRAME_STYLE`, `PISM_FRAME_COLOR` and `PISM_FRAME_ICON` preferences into this block. In-session commands don't write settings.
 
 **Styles** (you choose — there is deliberately no full-screen rectangle):
 
@@ -98,7 +98,7 @@ the 32 pastels, so different sessions get different (readable) colors for free.
 ### Change it live
 
 ```
-/pism-frame                 show current style
+/pism-frame                 print help and current style
 /pism-frame bar             switch to the status-bar style
 /pism-frame header rose     header style in the rose pastel
 /pism-frame bar #c96442     bar style in a custom hex color

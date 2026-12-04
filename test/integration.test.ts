@@ -220,27 +220,6 @@ test("dormant without a name: clears everything", () => {
   });
 });
 
-test("reset clears a display override and follows subsequent Pi renames", async () => {
-  await withEnvAsync({ PISM_SESSION_NAME: "launch", PISM_HOST: "local" }, async () => {
-    const pi = fakePi();
-    let name = "Original session";
-    pi.getSessionName = () => name;
-    pismFrame(pi as never);
-    const ui = fakeUI();
-    const ctx = { ui, mode: "tui" };
-    pi.handlers.session_start(null, ctx);
-    await pi.commands["pism-frame"]("alias", ctx);
-    name = "Renamed while overridden";
-    pi.handlers.session_info_changed(null, ctx);
-    assert.equal(ui.state.title, "pism: alias");
-    await pi.commands["pism-frame"]("reset", ctx);
-    assert.equal(ui.state.title, `pism: ${name}`);
-    name = "Next name";
-    pi.handlers.session_info_changed(null, ctx);
-    assert.equal(ui.state.title, `pism: ${name}`);
-  });
-});
-
 test("/pism-frame command changes style live", async () => {
   await withEnvAsync(
     { PISM_SESSION_NAME: "calm-otter" },
@@ -259,19 +238,26 @@ test("/pism-frame command changes style live", async () => {
   );
 });
 
-test("/pism-frame <name> activates from dormant", async () => {
-  await withEnvAsync({ PISM_SESSION_NAME: "" }, async () => {
+test("/pism-frame with no arguments prints help", async () => {
+  await withEnvAsync({ PISM_SESSION_NAME: "calm-otter" }, async () => {
     const pi = fakePi();
     pismFrame(pi as never);
     const ui = fakeUI();
-    // Dormant: session_start clears.
     pi.handlers["session_start"](null, { ui, mode: "tui" });
-    assert.equal(ui.state.title, undefined);
-    // Set a name (and a color) live; should switch style on to full.
-    await pi.commands["pism-frame"]("calm-otter warning", { ui, mode: "tui" });
+    await pi.commands["pism-frame"]("", { ui, mode: "tui" });
+    assert.match(ui.state.notes[0], /Set the pism session frame/);
+    assert.match(ui.state.notes[0], /pism frame: calm-otter · full \(auto\)/);
+  });
+});
+
+test("/pism-frame rejects a name argument", async () => {
+  await withEnvAsync({ PISM_SESSION_NAME: "calm-otter" }, async () => {
+    const pi = fakePi();
+    pismFrame(pi as never);
+    const ui = fakeUI();
+    pi.handlers["session_start"](null, { ui, mode: "tui" });
+    await pi.commands["pism-frame"]("other-name", { ui, mode: "tui" });
     assert.equal(ui.state.title, "pism: calm-otter");
-    assert.ok(ui.state.overlay, "name activation pins the header");
-    assert.ok(ui.state.widgets["pism-bar"], "name activation shows bar");
   });
 });
 
