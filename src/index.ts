@@ -27,8 +27,17 @@ export default function pismFrame(pi: ExtensionAPI): void {
   let ownsTitle = false;
   let closeHeader: (() => void) | undefined;
   let renderHeader: (() => void) | undefined;
+  let renderBar: (() => void) | undefined;
+  let runningPrompt: string | undefined;
   let pullRequest: PullRequest | undefined;
   let lookup: AbortController | undefined;
+
+  const setRunningPrompt = (prompt: string | undefined): void => {
+    const next = prompt?.trim() ? prompt : undefined;
+    if (runningPrompt === next) return;
+    runningPrompt = next;
+    renderBar?.();
+  };
 
   const clearPullRequest = (): void => {
     lookup?.abort();
@@ -108,11 +117,17 @@ export default function pismFrame(pi: ExtensionAPI): void {
     }
 
     if (showBar) {
-      // A full-width widget below the editor — a real bar, not a footer pill.
-      ui.setWidget(BAR_KEY, (_tui: TUI, theme: Theme) => barComponent(theme, cfg), {
-        placement: "belowEditor",
-      });
+      // A full-width widget above the editor showing the currently running prompt.
+      ui.setWidget(
+        BAR_KEY,
+        (tui: TUI, theme: Theme) => {
+          renderBar = () => tui?.requestRender();
+          return barComponent(theme, cfg, () => runningPrompt);
+        },
+        { placement: "aboveEditor" },
+      );
     } else {
+      renderBar = undefined;
       ui.setWidget(BAR_KEY, undefined);
     }
     return cfg;
@@ -121,6 +136,7 @@ export default function pismFrame(pi: ExtensionAPI): void {
   const clear = (ui: ExtensionContext["ui"]): void => {
     ui.setHeader(undefined);
     hideHeader();
+    renderBar = undefined;
     ui.setWidget(BAR_KEY, undefined);
   };
 
@@ -130,13 +146,29 @@ export default function pismFrame(pi: ExtensionAPI): void {
     defaults = configFromSettings("pismFrame" in settings ? settings.pismFrame : undefined);
     overrides = { ...defaults, name: "" };
     firstName = "";
+    runningPrompt = undefined;
     hideHeader();
     clearPullRequest();
     apply(ctx);
   });
   pi.on("session_info_changed", (_event, ctx) => { apply(ctx); });
-  pi.on("agent_settled", (_event, ctx) => { refreshPullRequest(ctx); });
-  pi.on("session_shutdown", () => { clearPullRequest(); });
+  pi.on("before_agent_start", (event) => {
+    setRunningPrompt(event.messageType === "user" ? event.prompt : messageText(event.message.content));
+  });
+  pi.on("message_start", (event) => {
+    if ("role" in event.message && event.message.role === "user") {
+      setRunningPrompt(messageText(event.message.content));
+    }
+  });
+  pi.on("agent_settled", (_event, ctx) => {
+    setRunningPrompt(undefined);
+    refreshPullRequest(ctx);
+  });
+  pi.on("session_shutdown", () => {
+    runningPrompt = undefined;
+    renderBar = undefined;
+    clearPullRequest();
+  });
 
   // Live control: `/pism-frame [style] [color]`
   pi.registerCommand(COMMAND, {
@@ -176,6 +208,18 @@ function applyArgs(cfg: FrameConfig, arg: string): FrameConfig {
   }
 
   return { ...cfg, style, color, name };
+}
+
+function messageText(content: unknown): string | undefined {
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return undefined;
+  const parts: string[] = [];
+  for (const block of content) {
+    if (block && typeof block === "object" && "type" in block && block.type === "text" && "text" in block && typeof block.text === "string") {
+      parts.push(block.text);
+    }
+  }
+  return parts.length > 0 ? parts.join("\n") : undefined;
 }
 
 function describeColor(cfg: FrameConfig): string {

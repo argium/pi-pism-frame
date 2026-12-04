@@ -19,15 +19,19 @@ function fakeUI(requestRender = () => {}) {
     overlay?: { render(w: number): string[] };
     overlayOptions?: unknown;
     widgets: Record<string, Factory>;
+    widgetOptions: Record<string, unknown>;
     notes: string[];
-  } = { widgets: {}, notes: [] };
+  } = { widgets: {}, widgetOptions: {}, notes: [] };
   const theme = fakeTheme();
   return {
     state,
     theme,
     setTitle: (t: string) => (state.title = t),
     setHeader: (f: Factory) => (state.header = f),
-    setWidget: (key: string, f: Factory) => (state.widgets[key] = f),
+    setWidget: (key: string, f: Factory, options?: unknown) => {
+      state.widgets[key] = f;
+      state.widgetOptions[key] = options;
+    },
     custom: (
       factory: (tui: unknown, theme: unknown, kb: unknown, done: () => void) => { render(w: number): string[] },
       options: { overlay?: boolean; overlayOptions?: unknown },
@@ -150,10 +154,24 @@ test("full style wires title + header + status", () => {
       assert.equal(ui.state.title, "pism: mac:calm-otter");
       assert.ok(ui.state.header, "header factory should be set");
       assert.ok(ui.state.widgets["pism-bar"], "bar widget should be set");
+      assert.deepEqual(ui.state.widgetOptions["pism-bar"], { placement: "aboveEditor" });
 
-      // The bar widget renders a full-width strip carrying the name.
-      const bar = ui.state.widgets["pism-bar"]!(null, ui.theme);
-      assert.match(bar.render(30)[0], /calm-otter/);
+      // The bar widget is empty while idle and shows the running prompt during a run.
+      let renders = 0;
+      const bar = ui.state.widgets["pism-bar"]!({ requestRender: () => renders++ }, ui.theme);
+      assert.deepEqual(bar.render(30), []);
+
+      pi.handlers["before_agent_start"]({ type: "before_agent_start", messageType: "user", prompt: "Fix the failing build" }, { ui, mode: "tui" });
+      assert.equal(renders, 1);
+      assert.match(bar.render(30).join("\n"), /Fix the failing build/);
+
+      pi.handlers["message_start"]({ type: "message_start", message: { role: "user", content: [{ type: "text", text: "Steer onto the tests instead" }] } }, { ui, mode: "tui" });
+      assert.equal(renders, 2);
+      assert.match(bar.render(40).join("\n"), /Steer onto the tests instead/);
+
+      pi.handlers["agent_settled"]({ type: "agent_settled", aborted: false }, { ui, mode: "tui" });
+      assert.equal(renders, 3);
+      assert.deepEqual(bar.render(30), []);
 
       // pi's header slot only reserves space; the visible header is a pinned overlay.
       assert.equal(ui.state.header!(null, ui.theme).render(50).length, 4);

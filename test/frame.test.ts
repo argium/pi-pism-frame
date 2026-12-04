@@ -78,31 +78,73 @@ test("rgbTo256 maps primaries sensibly", () => {
   assert.ok(rgbTo256([255, 0, 0]) >= 16);
 });
 
-test("barLines: pastel fills full width with baked-in fg", () => {
+test("barLines: empty when no prompt is running", () => {
+  const t = fakeTheme("truecolor") as never;
+  const cfg = configFromSettings({ name: "x", color: "rose" });
+  assert.deepEqual(barLines(t, cfg, 40), []);
+  assert.deepEqual(barLines(t, cfg, 40, "   \n  "), []);
+});
+
+test("barLines: pastel tints toward black with legible pastel text, padding, and margins", () => {
   const t = fakeTheme("truecolor") as never;
   const cfg = configFromSettings({ name: "x", host: "mac", color: "rose" });
-  const [line] = barLines(t, cfg, 40);
+  const lines = barLines(t, cfg, 40, "Explain the frame layout");
+  assert.equal(lines.length, 5); // margin, pad, content, pad, margin
   const rose = PALETTE.find((p) => p.name === "rose")!;
-  assert.match(line, new RegExp(`48;2;${rose.bg[0]};${rose.bg[1]};${rose.bg[2]}m`));
-  assert.match(line, new RegExp(`38;2;${rose.fg[0]};${rose.fg[1]};${rose.fg[2]}m`));
-  assert.match(line, /\x1b\[0m$/);
-  assert.equal(plainWidth(stripAnsi(line)), 40);
+  const tinted: RGB = [Math.round(rose.bg[0] * 0.2), Math.round(rose.bg[1] * 0.2), Math.round(rose.bg[2] * 0.2)];
+  assert.doesNotMatch(lines[0], /48;/);
+  assert.doesNotMatch(lines[4], /48;/);
+  assert.match(lines[1], new RegExp(`48;2;${tinted[0]};${tinted[1]};${tinted[2]}m`));
+  assert.match(lines[3], new RegExp(`48;2;${tinted[0]};${tinted[1]};${tinted[2]}m`));
+  const content = lines[2];
+  assert.match(content, new RegExp(`48;2;${tinted[0]};${tinted[1]};${tinted[2]}m`));
+  assert.match(content, new RegExp(`38;2;${rose.bg[0]};${rose.bg[1]};${rose.bg[2]}m`));
+  assert.match(content, /\x1b\[0m$/);
+  assert.ok(contrast(tinted, rose.bg) >= 7, "tinted bar keeps AAA contrast");
+  for (const row of lines) assert.equal(plainWidth(stripAnsi(row)), 40);
+  assert.match(stripAnsi(content), /^  Explain the frame layout\s+$/);
 });
 
 test("barLines: 256-color mode emits 5-bit codes", () => {
   const t = fakeTheme("256color") as never;
   const cfg = configFromSettings({ name: "x", color: "sky" });
-  const [line] = barLines(t, cfg, 20);
-  assert.match(line, /48;5;\d+m/);
-  assert.match(line, /38;5;\d+m/);
+  const content = barLines(t, cfg, 20, "hello")[2];
+  assert.match(content, /48;5;\d+m/);
+  assert.match(content, /38;5;\d+m/);
 });
 
-test("barLines: arbitrary hex uses luminance text", () => {
+test("barLines: arbitrary hex tints toward black and uses legible light text", () => {
   const t = fakeTheme("truecolor") as never;
   const cfg = configFromSettings({ name: "x", color: "#f0f0f0" });
-  const [line] = barLines(t, cfg, 20);
-  assert.match(line, /48;2;240;240;240m/);
-  assert.match(line, /38;2;0;0;0m/); // light bg -> black text
+  const content = barLines(t, cfg, 20, "hello")[2];
+  assert.match(content, /48;2;48;48;48m/);
+  assert.match(content, /38;2;255;255;255m/); // darkened bg -> white text
+});
+
+test("barLines: wraps and truncates prompts to 3 lines with ellipsis", () => {
+  const t = fakeTheme("truecolor") as never;
+  const cfg = configFromSettings({ name: "x", color: "sky" });
+  const lines = barLines(t, cfg, 24, "line one\nline two\nline three\nline four");
+  assert.equal(lines.length, 7); // margin, pad, 3 content lines, pad, margin
+  const visible = lines.map((l) => stripAnsi(l));
+  for (const row of visible) assert.equal(plainWidth(row), 24);
+  assert.match(visible[2], /^  line one\s+$/);
+  assert.match(visible[3], /^  line two\s+$/);
+  assert.match(visible[4], /^  line three…\s+$/);
+
+  const wrapped = barLines(t, cfg, 18, "one two three four five six seven eight nine ten");
+  assert.equal(wrapped.length, 7);
+  for (const row of wrapped) assert.equal(visibleWidth(row), 18);
+  assert.match(stripAnsi(wrapped[4]), /…\s*$/);
+});
+
+test("barLines: strips escape sequences and control characters from prompt", () => {
+  const t = fakeTheme("truecolor") as never;
+  const cfg = configFromSettings({ name: "x", color: "sky" });
+  const content = barLines(t, cfg, 30, "\x1b[31mred\x1b[0m\tprompt")[2];
+  const plain = stripAnsi(content);
+  assert.match(plain, /red prompt/);
+  assert.doesNotMatch(plain, /31m/);
 });
 
 test("headerLines is a full-width band with padding rows and a margin row", () => {
