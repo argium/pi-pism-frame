@@ -22,6 +22,9 @@ const HELP = "Set the pism session frame: /pism-frame [full|header|bar|title|off
 
 /** Frame the current Pi session using the pismFrame block in Pi settings. */
 export default function pismFrame(pi: ExtensionAPI): void {
+  // pi-web also reports TUI mode, but its server has piped stdout. Terminal shells can inherit its hostname.
+  if (process.env.PI_WEB_HOSTNAME && !process.stdout.isTTY) return;
+
   let defaults = configFromSettings(undefined);
   let overrides = defaults;
   let firstName = "";
@@ -104,7 +107,6 @@ export default function pismFrame(pi: ExtensionAPI): void {
     ui.setTitle(titleText(cfg));
     ownsTitle = true;
 
-    // Pi Web treats open custom UI as awaiting input, even for this passive overlay.
     if (showHeader && ctx.mode === "tui") {
       // Reserve the overlay's rows in pi's header slot so content starts below it.
       ui.setHeader(() => headerSpacer());

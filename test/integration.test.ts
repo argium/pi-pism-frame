@@ -2,6 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import pismFrame from "../src/index";
 
+// Use the terminal host by default, even when the tests run from pi-web.
+delete process.env.PI_WEB_HOSTNAME;
+
 // Minimal fakes matching the shapes the extension actually touches.
 function fakeTheme() {
   return {
@@ -87,6 +90,29 @@ test("Pi settings configure a header without a status bar", () => {
   const label = ui.state.overlay!.render(40)[1];
   assert.match(label, /\* work/);
   assert.match(label, /48;2;18;52;86m/);
+});
+
+test("pi-web does not show a frame even when it reports TUI mode", () => {
+  withEnv({ PI_WEB_HOSTNAME: "127.0.0.1" }, () => {
+    const pi = fakePi({ style: "full", name: "work" });
+    const ui = fakeUI();
+    pismFrame(pi as never);
+    pi.handlers.session_start?.(null, { ui, mode: "tui" });
+    assert.deepEqual(ui.state, { widgets: {}, widgetOptions: {}, notes: [] });
+  });
+});
+
+test("terminal Pi still shows the frame with an inherited pi-web hostname", (t) => {
+  const originalIsTTY = process.stdout.isTTY;
+  t.after(() => { process.stdout.isTTY = originalIsTTY; });
+  process.stdout.isTTY = true;
+  withEnv({ PI_WEB_HOSTNAME: "127.0.0.1" }, () => {
+    const pi = fakePi({ style: "header", name: "work" });
+    const ui = fakeUI();
+    pismFrame(pi as never);
+    pi.handlers.session_start(null, { ui, mode: "tui" });
+    assert.ok(ui.state.overlay);
+  });
 });
 
 test("RPC mode keeps the title without opening the persistent overlay", () => {
