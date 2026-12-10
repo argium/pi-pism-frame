@@ -43,20 +43,31 @@ function githubPage(nodes: unknown[]) {
   return { data: { repository: { pullRequest: { reviewThreads: { nodes } } } } };
 }
 
-const buildPolicy = (status: string, buildId: number) => ({
-  configuration: { type: { id: "0609b952-1397-4640-95ec-e00a01b2c241" } }, status, context: { buildId },
+const buildPolicy = (status: string, buildId: number, manualQueueOnly = false) => ({
+  configuration: { type: { id: "0609b952-1397-4640-95ec-e00a01b2c241" }, settings: { manualQueueOnly } },
+  status, context: { buildId },
 });
 const blocked = buildPolicy("rejected", 0);
 const passed = buildPolicy("approved", 10);
 const running = buildPolicy("running", 11);
 const failed = buildPolicy("rejected", 12);
 
-for (const [label, policies, mergeStatus, expected] of [
+const queued = buildPolicy("queued", 13);
+const expired = { ...queued, context: { buildId: 13, isExpired: true, buildIsNotCurrent: true } };
+const waiting = buildPolicy("queued", 0);
+const manual = buildPolicy("queued", 0, true);
+
+for (const [label, policies, mergeStatus, expected, isDraft = false] of [
   ["four validations waiting for merge", [blocked, blocked, blocked, blocked, buildPolicy("queued", 0)], "conflicts", { state: "blocked", count: 4 }],
   ["failures before blocks", [failed, failed, blocked, passed], "conflicts", { state: "failed", count: 2 }],
   ["blocks before passes", [passed, blocked, running], "conflicts", { state: "blocked", count: 1 }],
   ["passes before running builds", [passed, passed, running], "succeeded", { state: "passed", count: 2 }],
   ["running builds without a pass", [running], "succeeded", { state: "running", count: 1 }],
+  ["expired validation referencing a completed run", [expired], "succeeded", { state: "expired", count: 1 }],
+  ["queued build has not started running", [queued], "succeeded", { state: "queued", count: 1 }],
+  ["automatic validation waits without a build ID", [waiting, manual], "succeeded", { state: "waiting", count: 1 }],
+  ["draft and manual validations do not imply scheduled builds", [waiting, manual], "succeeded", undefined, true],
+  ["passes before expired or waiting validations", [passed, expired, waiting], "succeeded", { state: "passed", count: 1 }],
 ] as const) test(`Azure DevOps: ${label}`, async () => {
   const exec: Parameters<typeof readPullRequest>[0] = async (command, args) => {
     if (command !== "git") return { code: 0, stdout: "test-token\n" };
@@ -72,7 +83,7 @@ for (const [label, policies, mergeStatus, expected] of [
     if (url.pathname.endsWith("/pullrequests")) {
       assert.equal(url.searchParams.get("searchCriteria.sourceRefName"), "refs/heads/fix/header");
       assert.equal(url.searchParams.get("searchCriteria.status"), "active");
-      return Response.json({ value: [{ pullRequestId: 7, mergeStatus, repository: { project: { id: "project-id" } } }] });
+      return Response.json({ value: [{ pullRequestId: 7, isDraft, mergeStatus, repository: { project: { id: "project-id" } } }] });
     }
     // Historical merge-ref runs can still be green after the PR develops conflicts.
     if (url.pathname.endsWith("/_apis/build/builds")) return Response.json({ value: [1, 2, 3, 4].map(id => ({

@@ -18,7 +18,7 @@ const GITHUB_THREADS = `query($owner: String!, $repository: String!, $number: In
 }`;
 
 type CommentSummary = { count: number; newest?: number };
-type BuildOutcome = "failed" | "blocked" | "running" | "passed";
+type BuildOutcome = "failed" | "blocked" | "running" | "passed" | "expired" | "queued" | "waiting";
 /** The most urgent build state, with how many builds or checks are in it. */
 type BuildSummary = { state: BuildOutcome; count: number };
 export type PullRequest = {
@@ -117,14 +117,23 @@ function validNumber(number: unknown): number is number {
 }
 
 const AZURE_BUILD_POLICY = "0609b952-1397-4640-95ec-e00a01b2c241";
-type AzurePolicy = { configuration?: { type?: { id?: string } }; status?: string; context?: { buildId?: number } };
+type AzurePolicy = {
+  configuration?: { type?: { id?: string }; settings?: { manualQueueOnly?: boolean } };
+  status?: string;
+  context?: { buildId?: number; isExpired?: boolean };
+};
 
-function azureOutcome(policy: AzurePolicy): BuildOutcome | undefined {
+function azureOutcome(policy: AzurePolicy, isDraft: boolean): BuildOutcome | undefined {
   if (policy?.configuration?.type?.id !== AZURE_BUILD_POLICY) return undefined;
   if (policy.status === "approved") return "passed";
   // Azure rejects the validation with buildId 0 when a merge conflict prevents the build from starting.
   if (policy.status === "rejected") return policy.context?.buildId === 0 ? "blocked" : "failed";
-  if (policy.status === "running" || (policy.status === "queued" && validNumber(policy.context?.buildId))) return "running";
+  if (policy.status === "running") return "running";
+  if (policy.status === "queued") {
+    if (policy.context?.isExpired) return "expired";
+    if (validNumber(policy.context?.buildId)) return "queued";
+    if (!isDraft && !policy.configuration.settings?.manualQueueOnly) return "waiting";
+  }
   return undefined;
 }
 
@@ -163,7 +172,7 @@ async function azurePullRequest(
     return body.value;
   };
 
-  const prs = await get<{ pullRequestId?: unknown; repository?: { project?: { id?: string } } }>(api, {
+  const prs = await get<{ pullRequestId?: unknown; isDraft?: boolean; repository?: { project?: { id?: string } } }>(api, {
     "searchCriteria.sourceRefName": ref, "searchCriteria.status": "active", "$top": "1",
   });
   const number = prs[0]?.pullRequestId;
@@ -177,7 +186,8 @@ async function azurePullRequest(
       const policies = await get<AzurePolicy>(`${projectUrl}/_apis/policy/evaluations`, {
         artifactId: `vstfs:///CodeReview/CodeReviewId/${projectId}/${number}`, "api-version": "7.1-preview.1",
       });
-      result.build = summarizeBuilds(policies.map(azureOutcome), ["failed", "blocked", "passed", "running"]);
+      result.build = summarizeBuilds(policies.map(policy => azureOutcome(policy, prs[0].isDraft === true)),
+        ["failed", "blocked", "passed", "expired", "running", "queued", "waiting"]);
     }
   } catch {
     // Builds are optional detail; a failure here must not hide the PR or its comments.
