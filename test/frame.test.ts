@@ -203,9 +203,9 @@ test("a truncated session name does not reset the band colour for the PR link af
   for (const after of resets) assert.match(after, /^\[48;/);
 });
 
-test("titleText prefixes host only when remote", () => {
-  assert.equal(titleText(configFromSettings({ name: "api", host: "mac" })), "pism: mac:api");
-  assert.equal(titleText(configFromSettings({ name: "api", host: "local" })), "pism: api");
+test("titleText shows the session name with a host only when remote", () => {
+  assert.equal(titleText(configFromSettings({ name: "api", host: "mac" })), "mac:api");
+  assert.equal(titleText(configFromSettings({ name: "api", host: "local" })), "api");
 });
 
 test("plainWidth counts code points", () => {

@@ -258,8 +258,7 @@ export function headerLines(theme: Theme, cfg: FrameConfig, width: number, pr?: 
 
 /** Terminal window/tab title (plain text, no escapes). */
 export function titleText(cfg: FrameConfig): string {
-  const who = cfg.host && cfg.host !== "local" ? `${cfg.host}:${cfg.name}` : cfg.name;
-  return `pism: ${who}`;
+  return cfg.host && cfg.host !== "local" ? `${cfg.host}:${cfg.name}` : cfg.name;
 }
 
 /** The pinned header, drawn as an overlay so it stays put while the transcript scrolls. */

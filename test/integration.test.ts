@@ -82,7 +82,7 @@ test("Pi settings configure a header without a status bar", () => {
   pismFrame(pi as never);
   const ui = fakeUI();
   pi.handlers.session_start(null, { ui, mode: "tui" });
-  assert.equal(ui.state.title, "pism: dev:work");
+  assert.equal(ui.state.title, "dev:work");
   assert.equal(ui.state.widgets["pism-bar"], undefined);
   const label = ui.state.overlay!.render(40)[1];
   assert.match(label, /\* work/);
@@ -95,13 +95,13 @@ test("RPC mode keeps the title without opening the persistent overlay", () => {
   const ui = fakeUI();
   const ctx = { ui, mode: "rpc" };
   pi.handlers.session_start(null, ctx);
-  assert.equal(ui.state.title, "pism: work");
+  assert.equal(ui.state.title, "work");
   assert.equal(ui.state.header, undefined);
   assert.equal(ui.state.overlay, undefined);
 
   pi.getSessionName = () => "Renamed";
   pi.handlers.session_info_changed(null, ctx);
-  assert.equal(ui.state.title, "pism: Renamed");
+  assert.equal(ui.state.title, "Renamed");
   assert.equal(ui.state.overlay, undefined);
 });
 
@@ -151,7 +151,7 @@ test("full style wires title + header + status", () => {
       const ui = fakeUI();
       pi.handlers["session_start"](null, { ui, mode: "tui" });
 
-      assert.equal(ui.state.title, "pism: mac:calm-otter");
+      assert.equal(ui.state.title, "mac:calm-otter");
       assert.ok(ui.state.header, "header factory should be set");
       assert.ok(ui.state.widgets["pism-bar"], "bar widget should be set");
       assert.deepEqual(ui.state.widgetOptions["pism-bar"], { placement: "aboveEditor" });
@@ -192,7 +192,7 @@ test("bar style: status only, no header", () => {
     assert.equal(ui.state.header, undefined, "no header in bar style");
     assert.equal(ui.state.overlay, undefined, "no pinned header in bar style");
     assert.ok(ui.state.widgets["pism-bar"], "bar widget set in bar style");
-    assert.equal(ui.state.title, "pism: zippy-rabbit");
+    assert.equal(ui.state.title, "zippy-rabbit");
   });
 });
 
@@ -232,7 +232,7 @@ test("/pism-frame command changes style live", async () => {
       assert.equal(ui.state.header, undefined, "title style drops the header");
       assert.equal(ui.state.overlay, undefined, "title style drops the pinned header");
       assert.equal(ui.state.widgets["pism-bar"], undefined, "title style drops the bar");
-      assert.equal(ui.state.title, "pism: calm-otter");
+      assert.equal(ui.state.title, "calm-otter");
       assert.ok(ui.state.notes.length > 0, "command should notify");
     },
   );
@@ -257,7 +257,7 @@ test("/pism-frame rejects a name argument", async () => {
     const ui = fakeUI();
     pi.handlers["session_start"](null, { ui, mode: "tui" });
     await pi.commands["pism-frame"]("other-name", { ui, mode: "tui" });
-    assert.equal(ui.state.title, "pism: calm-otter");
+    assert.equal(ui.state.title, "calm-otter");
   });
 });
 
