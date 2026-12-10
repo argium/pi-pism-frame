@@ -18,7 +18,7 @@ const GITHUB_THREADS = `query($owner: String!, $repository: String!, $number: In
 }`;
 
 type CommentSummary = { count: number; newest?: number };
-type BuildOutcome = "failed" | "running" | "passed";
+type BuildOutcome = "failed" | "blocked" | "running" | "passed";
 /** The most urgent build state, with how many builds or checks are in it. */
 type BuildSummary = { state: BuildOutcome; count: number };
 export type PullRequest = {
@@ -41,9 +41,8 @@ function summarize(dates: (string | undefined)[]): CommentSummary {
   return { count: dates.length, newest };
 }
 
-/** Reports the most urgent state present: any failure wins, then running, then passed. */
-function summarizeBuilds(outcomes: (BuildOutcome | undefined)[]): BuildSummary | undefined {
-  for (const state of ["failed", "running", "passed"] as const) {
+function summarizeBuilds(outcomes: (BuildOutcome | undefined)[], priority: BuildOutcome[]): BuildSummary | undefined {
+  for (const state of priority) {
     const count = outcomes.filter((outcome) => outcome === state).length;
     if (count > 0) return { state, count };
   }
@@ -76,7 +75,7 @@ async function githubPullRequest(run: Run): Promise<PullRequest | undefined> {
 
   const [, owner, repository] = link;
   const result: PullRequest = { service: "github", number: pr.number, url: pr.url };
-  if (Array.isArray(pr.statusCheckRollup)) result.build = summarizeBuilds(pr.statusCheckRollup.map(githubOutcome));
+  if (Array.isArray(pr.statusCheckRollup)) result.build = summarizeBuilds(pr.statusCheckRollup.map(githubOutcome), ["failed", "running", "passed"]);
   try {
     const pages: GitHubPage[] = JSON.parse(await run("gh", [
       "api", "graphql", "--paginate", "--slurp", "-f", `query=${GITHUB_THREADS}`,
@@ -117,19 +116,16 @@ function validNumber(number: unknown): number is number {
   return typeof number === "number" && Number.isSafeInteger(number) && number > 0;
 }
 
-type AzureBuild = { status?: string; result?: string; definition?: { id?: number } };
+const AZURE_BUILD_POLICY = "0609b952-1397-4640-95ec-e00a01b2c241";
+type AzurePolicy = { configuration?: { type?: { id?: string } }; status?: string; context?: { buildId?: number } };
 
-/** Azure reports one build per run; only the newest run of each pipeline counts. */
-function azureBuildSummary(builds: AzureBuild[]): BuildSummary | undefined {
-  const newestPerPipeline = new Map<number | undefined, AzureBuild>();
-  for (const build of builds) {
-    if (build && !newestPerPipeline.has(build.definition?.id)) newestPerPipeline.set(build.definition?.id, build);
-  }
-  return summarizeBuilds([...newestPerPipeline.values()].map((build): BuildOutcome | undefined => {
-    if (build.status !== "completed") return "running";
-    if (build.result === "failed") return "failed";
-    return build.result === "succeeded" || build.result === "partiallySucceeded" ? "passed" : undefined;
-  }));
+function azureOutcome(policy: AzurePolicy): BuildOutcome | undefined {
+  if (policy?.configuration?.type?.id !== AZURE_BUILD_POLICY) return undefined;
+  if (policy.status === "approved") return "passed";
+  // Azure rejects the validation with buildId 0 when a merge conflict prevents the build from starting.
+  if (policy.status === "rejected") return policy.context?.buildId === 0 ? "blocked" : "failed";
+  if (policy.status === "running" || (policy.status === "queued" && validNumber(policy.context?.buildId))) return "running";
+  return undefined;
 }
 
 type AzureThread = {
@@ -167,7 +163,7 @@ async function azurePullRequest(
     return body.value;
   };
 
-  const prs = await get<{ pullRequestId?: unknown }>(api, {
+  const prs = await get<{ pullRequestId?: unknown; repository?: { project?: { id?: string } } }>(api, {
     "searchCriteria.sourceRefName": ref, "searchCriteria.status": "active", "$top": "1",
   });
   const number = prs[0]?.pullRequestId;
@@ -176,11 +172,13 @@ async function azurePullRequest(
     service: "azure", number, url: `${projectUrl}/_git/${repository}/pullrequest/${number}`,
   };
   try {
-    // Pull request builds run against the merge ref; the API lists the newest first.
-    const builds = await get<AzureBuild>(`${projectUrl}/_apis/build/builds`, {
-      branchName: `refs/pull/${number}/merge`, queryOrder: "queueTimeDescending", "$top": "50",
-    });
-    result.build = azureBuildSummary(builds);
+    const projectId = prs[0].repository?.project?.id;
+    if (projectId) {
+      const policies = await get<AzurePolicy>(`${projectUrl}/_apis/policy/evaluations`, {
+        artifactId: `vstfs:///CodeReview/CodeReviewId/${projectId}/${number}`, "api-version": "7.1-preview.1",
+      });
+      result.build = summarizeBuilds(policies.map(azureOutcome), ["failed", "blocked", "passed", "running"]);
+    }
   } catch {
     // Builds are optional detail; a failure here must not hide the PR or its comments.
   }

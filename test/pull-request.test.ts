@@ -43,7 +43,21 @@ function githubPage(nodes: unknown[]) {
   return { data: { repository: { pullRequest: { reviewThreads: { nodes } } } } };
 }
 
-test("Azure DevOps matches the full branch ref and ignores resolved and system threads", async () => {
+const buildPolicy = (status: string, buildId: number) => ({
+  configuration: { type: { id: "0609b952-1397-4640-95ec-e00a01b2c241" } }, status, context: { buildId },
+});
+const blocked = buildPolicy("rejected", 0);
+const passed = buildPolicy("approved", 10);
+const running = buildPolicy("running", 11);
+const failed = buildPolicy("rejected", 12);
+
+for (const [label, policies, mergeStatus, expected] of [
+  ["four validations waiting for merge", [blocked, blocked, blocked, blocked, buildPolicy("queued", 0)], "conflicts", { state: "blocked", count: 4 }],
+  ["failures before blocks", [failed, failed, blocked, passed], "conflicts", { state: "failed", count: 2 }],
+  ["blocks before passes", [passed, blocked, running], "conflicts", { state: "blocked", count: 1 }],
+  ["passes before running builds", [passed, passed, running], "succeeded", { state: "passed", count: 2 }],
+  ["running builds without a pass", [running], "succeeded", { state: "running", count: 1 }],
+] as const) test(`Azure DevOps: ${label}`, async () => {
   const exec: Parameters<typeof readPullRequest>[0] = async (command, args) => {
     if (command !== "git") return { code: 0, stdout: "test-token\n" };
     return { code: 0, stdout: args[0] === "symbolic-ref"
@@ -58,16 +72,15 @@ test("Azure DevOps matches the full branch ref and ignores resolved and system t
     if (url.pathname.endsWith("/pullrequests")) {
       assert.equal(url.searchParams.get("searchCriteria.sourceRefName"), "refs/heads/fix/header");
       assert.equal(url.searchParams.get("searchCriteria.status"), "active");
-      return Response.json({ value: [{ pullRequestId: 7 }] });
+      return Response.json({ value: [{ pullRequestId: 7, mergeStatus, repository: { project: { id: "project-id" } } }] });
     }
-    if (url.pathname.endsWith("/_apis/build/builds")) {
-      assert.equal(url.searchParams.get("branchName"), "refs/pull/7/merge");
-      return Response.json({ value: [
-        { status: "completed", result: "failed", definition: { id: 1 } },
-        { status: "completed", result: "succeeded", definition: { id: 1 } }, // older run of a pipeline already seen
-        { status: "completed", result: "succeeded", definition: { id: 2 } },
-        { status: "completed", result: "failed", definition: { id: 3 } },
-      ] });
+    // Historical merge-ref runs can still be green after the PR develops conflicts.
+    if (url.pathname.endsWith("/_apis/build/builds")) return Response.json({ value: [1, 2, 3, 4].map(id => ({
+      status: "completed", result: "succeeded", definition: { id },
+    })) });
+    if (url.pathname.endsWith("/_apis/policy/evaluations")) {
+      assert.equal(url.searchParams.get("artifactId"), "vstfs:///CodeReview/CodeReviewId/project-id/7");
+      return Response.json({ value: [...policies, { configuration: { type: { id: "reviewers" } }, status: "rejected" }] });
     }
     return Response.json({ value: [
       { status: "active", comments: [{ commentType: "system", publishedDate: "2026-11-12" }] },
@@ -79,11 +92,11 @@ test("Azure DevOps matches the full branch ref and ignores resolved and system t
   assert.deepEqual(await readPullRequest(exec, ".", new AbortController().signal, request), {
     service: "azure", number: 7, url: "https://dev.azure.com/acme/Project%20One/_git/app/pullrequest/7",
     comments: { count: 2, newest: Date.parse("2026-12-01") },
-    build: { state: "failed", count: 2 },
+    build: expected,
   });
   assert.deepEqual(calls, [
     "/acme/Project%20One/_apis/git/repositories/app/pullrequests",
-    "/acme/Project%20One/_apis/build/builds",
+    "/acme/Project%20One/_apis/policy/evaluations",
     "/acme/Project%20One/_apis/git/repositories/app/pullrequests/7/threads",
   ]);
 });
