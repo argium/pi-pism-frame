@@ -162,13 +162,14 @@ test("headerLines is a full-width band with padding rows and a margin row", () =
   for (const narrow of headerLines(t, cfg, 3)) assert.equal(plainWidth(narrow.replace(/\[[0-9;]*m/g, "")), 3);
 });
 
-test("the pinned header links the PR number and shows the build state and the age of the newest open thread", () => {
+test("the pinned header links the PR number and shows the build state and the age of the newest open thread", (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date(2026, 6, 7, 0, 5) });
   const theme = fakeTheme("truecolor") as never;
   const config = configFromSettings({ name: "Header layout", host: "" });
   const url = "https://github.com/acme/app/pull/42";
   const line = headerLines(theme, config, 72, {
     service: "github", number: 42, url,
-    comments: { count: 5, newest: Date.now() - 3 * 86_400_000 },
+    comments: { count: 5, newest: new Date(2026, 6, 4, 23, 55).getTime() },
     build: { state: "failed", count: 1 },
   })[1];
   const plain = stripTerminalSequences(line);

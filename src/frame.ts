@@ -146,6 +146,11 @@ function barColors(theme: Theme, cfg: FrameConfig): { bg: string; fg: string } {
   };
 }
 
+// Compare local calendar dates, not elapsed 24-hour periods (including across daylight-saving changes).
+function localDay(date: Date): number {
+  return Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / DAY_MS;
+}
+
 /** Build the frame label, reserving room for the PR number before fitting the detail. */
 function labelText(cfg: FrameConfig, width: number, pr?: PullRequest): string {
   let name = replaceControlCharacters(`${cfg.icon} ${cfg.name}`);
@@ -172,7 +177,7 @@ function labelText(cfg: FrameConfig, width: number, pr?: PullRequest): string {
   if (comments) {
     const count = `  ${comments.count} open ${comments.count === 1 ? "comment" : "comments"}`;
     const days = comments.newest === undefined ? undefined
-      : Math.max(0, Math.floor((Date.now() - comments.newest) / DAY_MS));
+      : Math.max(0, localDay(new Date()) - localDay(new Date(comments.newest)));
     const age = days === undefined ? "" : days === 0 ? " from today"
       : ` from ${days} ${days === 1 ? "day" : "days"} ago`;
     if (addDetail(count)) addDetail(age);
